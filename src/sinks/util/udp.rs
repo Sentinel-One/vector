@@ -1,3 +1,4 @@
+use metrics::{counter, Counter};
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
@@ -10,7 +11,6 @@ use snafu::{ResultExt, Snafu};
 use tokio::{net::UdpSocket, time::sleep};
 use tokio_util::codec::Encoder;
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Protocol, Registered};
 
 use super::{
     datagram::{send_datagrams, DatagramSocket},
@@ -167,7 +167,7 @@ where
     connector: UdpConnector,
     transformer: Transformer,
     encoder: E,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl<E> UdpSink<E>
@@ -179,7 +179,7 @@ where
             connector,
             transformer,
             encoder,
-            bytes_sent: register!(BytesSent::from(Protocol::UDP)),
+            bytes_sent: counter!("component_sent_bytes_total"),
         }
     }
 }

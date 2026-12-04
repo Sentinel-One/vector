@@ -1,3 +1,4 @@
+use metrics::counter;
 use async_trait::async_trait;
 use bytes::BytesMut;
 use futures::{stream::BoxStream, StreamExt};
@@ -6,7 +7,7 @@ use tokio_util::codec::Encoder as _;
 use vector_lib::codecs::encoding::Framer;
 use vector_lib::{
     internal_event::{
-        ByteSize, BytesSent, CountByteSize, EventsSent, InternalEventHandle as _, Output, Protocol,
+        CountByteSize, EventsSent, InternalEventHandle as _, Output,
     },
     EstimatedJsonEncodedSizeOf,
 };
@@ -29,7 +30,7 @@ where
     T: io::AsyncWrite + Send + Sync + Unpin,
 {
     async fn run(mut self: Box<Self>, mut input: BoxStream<'_, Event>) -> Result<(), ()> {
-        let bytes_sent = register!(BytesSent::from(Protocol("console".into(),)));
+        let bytes_sent = counter!("component_sent_bytes_total");
         let events_sent = register!(EventsSent::from(Output(None)));
         while let Some(mut event) = input.next().await {
             let event_byte_size = event.estimated_json_encoded_size_of();
@@ -54,7 +55,7 @@ where
                     finalizers.update_status(EventStatus::Delivered);
 
                     events_sent.emit(CountByteSize(1, event_byte_size));
-                    bytes_sent.emit(ByteSize(bytes.len()));
+                    bytes_sent.increment(bytes.len() as u64);
                 }
             }
         }
