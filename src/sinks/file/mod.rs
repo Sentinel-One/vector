@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::convert::TryFrom;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -23,7 +24,7 @@ use vector_lib::codecs::{
 use vector_lib::configurable::configurable_component;
 use vector_lib::{
     internal_event::{
-        ByteSize, BytesSent, CountByteSize, EventsSent, InternalEventHandle as _, Output,
+        CountByteSize, EventsSent, InternalEventHandle as _, Output,
         Registered,
     },
     EstimatedJsonEncodedSizeOf, TimeZone,
@@ -242,7 +243,7 @@ pub struct FileSink {
     compression: Compression,
     events_sent: Registered<EventsSent>,
     /// Counts `component_sent_bytes_total`; held for the life of the sink.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl FileSink {
@@ -459,7 +460,7 @@ impl FileSink {
             Ok(byte_size) => {
                 finalizers.update_status(EventStatus::Delivered);
                 self.events_sent.emit(CountByteSize(1, event_size));
-                self.bytes_sent.emit(ByteSize(byte_size));
+                self.bytes_sent.increment(byte_size as u64);
             }
             Err(error) => {
                 finalizers.update_status(EventStatus::Errored);

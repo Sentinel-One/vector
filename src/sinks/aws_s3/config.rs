@@ -1,5 +1,5 @@
+use metrics::Counter;
 use aws_sdk_s3::Client as S3Client;
-use vector_lib::internal_event::{BytesSent, Registered};
 use tower::ServiceBuilder;
 use vector_lib::codecs::TextSerializerConfig;
 use vector_lib::codecs::actions::Transformer;
@@ -265,7 +265,7 @@ impl S3SinkConfig {
     pub async fn create_service(
         &self,
         proxy: &ProxyConfig,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<S3Service> {
         s3_common::config::create_service(
             &self.region,

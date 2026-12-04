@@ -9,7 +9,6 @@ use futures::future::BoxFuture;
 use http::{Response, Uri};
 use hyper::{service::Service, Body, Request};
 use tower::ServiceExt;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::stream::DriverResponse;
 use vector_lib::ByteSizeOf;
 use metrics::Counter;
@@ -123,7 +122,7 @@ impl ElasticsearchService {
         compression: Compression,
         rej_ctx: Arc<ElasticsearchRejectionContext>,
         compression_limits: CompressionLimits,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> ElasticsearchService {
         let http_request_builder = Arc::new(http_request_builder);
         let batch_service = HttpBatchService::new(

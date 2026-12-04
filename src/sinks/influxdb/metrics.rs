@@ -1,10 +1,10 @@
+use metrics::Counter;
 use std::{collections::HashMap, future::ready, task::Poll};
 
 use bytes::{Bytes, BytesMut};
 use futures::{future::BoxFuture, stream, SinkExt};
 use tower::Service;
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::{
     event::metric::{MetricSketch, MetricTags, Quantile},
     ByteSizeOf, EstimatedJsonEncodedSizeOf,
@@ -146,7 +146,7 @@ impl InfluxDbSvc {
     pub fn new(
         config: InfluxDbConfig,
         client: HttpClient,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<VectorSink> {
         let settings = influxdb_settings(
             config.influxdb1_settings.clone(),

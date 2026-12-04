@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     fmt::Debug,
     sync::Arc,
@@ -11,7 +12,6 @@ use http::{
 };
 use hyper::Body;
 use tracing::Instrument;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 
 use super::{NewRelicCredentials, NewRelicSinkError};
 use crate::sinks::prelude::*;
@@ -62,7 +62,7 @@ impl DriverResponse for NewRelicApiResponse {
 pub struct NewRelicApiService {
     pub client: HttpClient,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    pub bytes_sent: Registered<BytesSent>,
+    pub bytes_sent: Counter,
 }
 
 impl Service<NewRelicApiRequest> for NewRelicApiService {
@@ -100,7 +100,7 @@ impl Service<NewRelicApiRequest> for NewRelicApiService {
         Box::pin(async move {
             match client.call(http_request).in_current_span().await {
                 Ok(_) => {
-                    bytes_sent.emit(ByteSize(metadata.request_encoded_size()));
+                    bytes_sent.increment(metadata.request_encoded_size() as u64);
                     Ok(NewRelicApiResponse {
                         event_status: EventStatus::Delivered,
                         metadata,

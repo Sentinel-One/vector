@@ -1,3 +1,4 @@
+use metrics::counter;
 use std::{
     io,
     num::NonZeroU64,
@@ -12,7 +13,7 @@ use tokio_util::codec::Encoder as _;
 use vector_lib::{
     emit,
     internal_event::{
-        ByteSize, BytesSent, CountByteSize, EventsSent, InternalEventHandle as _, Output,
+        CountByteSize, EventsSent, InternalEventHandle as _, Output,
     },
     EstimatedJsonEncodedSizeOf,
 };
@@ -115,7 +116,7 @@ impl WebSocketSink {
         }
         let mut last_pong = Instant::now();
 
-        let bytes_sent = register!(BytesSent);
+        let bytes_sent = counter!("component_sent_bytes_total");
         let events_sent = register!(EventsSent::from(Output(None)));
         let encode_as_binary = self.should_encode_as_binary();
 
@@ -168,7 +169,7 @@ impl WebSocketSink {
 
                             ws_sink.send(message).await.map(|_| {
                                 events_sent.emit(CountByteSize(1, event_byte_size));
-                                bytes_sent.emit(ByteSize(message_len));
+                                bytes_sent.increment(message_len as u64);
                             })
                         },
                         Err(_) => {

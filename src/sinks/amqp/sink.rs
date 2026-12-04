@@ -1,9 +1,9 @@
 //! The sink for the `AMQP` sink that wires together the main stream that takes the
 //! event and sends it to `AMQP`.
+use metrics::Counter;
 use crate::sinks::prelude::*;
 use lapin::{options::ConfirmSelectOptions, BasicProperties};
 use serde::Serialize;
-use vector_lib::internal_event::{BytesSent, Registered};
 use std::sync::Arc;
 
 use super::{
@@ -34,13 +34,13 @@ pub(super) struct AmqpSink {
     properties: Option<AmqpPropertiesConfig>,
     transformer: Transformer,
     encoder: crate::codecs::Encoder<()>,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl AmqpSink {
     pub(super) async fn new(
         config: AmqpSinkConfig,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let (_, channel) = config
             .connection

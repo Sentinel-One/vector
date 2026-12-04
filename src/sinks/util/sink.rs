@@ -451,7 +451,7 @@ where
                 match status {
                     EventStatus::Delivered => {
                         events_sent.emit(CountByteSize(count, json_byte_size));
-                        // TODO: Emit a BytesSent event here too
+                        // TODO: Count bytes into the sink's bytes_sent counter here too
                     }
                     EventStatus::Rejected => {
                         // Emit the `Error` and `EventsDropped` internal events.

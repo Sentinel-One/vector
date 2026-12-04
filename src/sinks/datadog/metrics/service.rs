@@ -1,9 +1,9 @@
+use metrics::Counter;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use futures::future::BoxFuture;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 use http::{
     header::{HeaderValue, CONTENT_ENCODING, CONTENT_TYPE},
     Request, StatusCode, Uri,
@@ -130,12 +130,12 @@ pub struct DatadogMetricsService {
     client: HttpClient,
     api_key: HeaderValue,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl DatadogMetricsService {
     /// Creates a new `DatadogMetricsService`.
-    pub fn new(client: HttpClient, api_key: &str, bytes_sent: Registered<BytesSent>) -> Self {
+    pub fn new(client: HttpClient, api_key: &str, bytes_sent: Counter) -> Self {
         DatadogMetricsService {
             client,
             api_key: HeaderValue::from_str(api_key)
@@ -176,7 +176,7 @@ impl Service<DatadogMetricsRequest> for DatadogMetricsService {
             let result = DatadogApiError::from_result(result)?;
 
             if result.status().is_success() {
-                bytes_sent.emit(ByteSize(byte_size));
+                bytes_sent.increment(byte_size as u64);
             }
 
             Ok(DatadogMetricsResponse {

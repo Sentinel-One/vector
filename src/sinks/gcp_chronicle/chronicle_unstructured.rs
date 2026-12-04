@@ -1,6 +1,7 @@
 //! This sink sends data to Google Chronicles unstructured log entries endpoint.
 //! See <https://cloud.google.com/chronicle/docs/reference/ingestion-api#unstructuredlogentries>
 //! for more information.
+use metrics::Counter;
 use bytes::{Bytes, BytesMut};
 
 use futures_util::{future::BoxFuture, task::Poll};
@@ -14,7 +15,6 @@ use snafu::Snafu;
 use std::collections::HashMap;
 use std::io;
 use tokio_util::codec::Encoder as _;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 use tower::{Service, ServiceBuilder};
 use vector_lib::configurable::configurable_component;
 use vector_lib::request_metadata::{GroupedCountByteSize, MetaDescriptive, RequestMetadata};
@@ -278,7 +278,7 @@ impl ChronicleUnstructuredConfig {
         client: HttpClient,
         base_url: String,
         creds: GcpAuthenticator,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<VectorSink> {
         use crate::sinks::util::service::ServiceBuilderExt;
 
@@ -523,15 +523,15 @@ pub struct ChronicleService {
     base_url: String,
     creds: GcpAuthenticator,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl ChronicleService {
-    pub fn new(
+    pub const fn new(
         client: HttpClient,
         base_url: String,
         creds: GcpAuthenticator,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         Self {
             client,
@@ -584,7 +584,7 @@ impl Service<ChronicleRequest> for ChronicleService {
                 Ok(response) => {
                     let status = response.status();
                     if status.is_success() {
-                        bytes_sent.emit(ByteSize(byte_size));
+                        bytes_sent.increment(byte_size as u64);
                         Ok(GcsResponse {
                             inner: response,
                             metadata,

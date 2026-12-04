@@ -1,9 +1,9 @@
+use metrics::Counter;
 use futures::FutureExt;
 use http::{header::AUTHORIZATION, Request, Uri};
 use hyper::Body;
 use tower::ServiceBuilder;
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::sensitive_string::SensitiveString;
 use vector_lib::{
     config::{proxy::ProxyConfig, AcknowledgementsConfig, DataType, Input},
@@ -95,7 +95,7 @@ impl AppsignalConfig {
     pub(super) fn build_sink(
         &self,
         http_client: HttpClient,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<VectorSink> {
         let batch_settings = self.batch.into_batcher_settings()?;
 

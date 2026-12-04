@@ -1,11 +1,11 @@
 //! The main tower service that takes the request created by the request builder
 //! and sends it to `AMQP`.
+use metrics::Counter;
 use crate::sinks::prelude::*;
 use bytes::Bytes;
 use futures::future::BoxFuture;
 use lapin::{options::BasicPublishOptions, BasicProperties};
 use snafu::Snafu;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 use std::{
     sync::Arc,
     task::{Context, Poll},
@@ -77,7 +77,7 @@ impl DriverResponse for AmqpResponse {
 pub(super) struct AmqpService {
     pub(super) channel: Arc<lapin::Channel>,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    pub(super) bytes_sent: Registered<BytesSent>,
+    pub(super) bytes_sent: Counter,
 }
 
 #[derive(Debug, Snafu)]
@@ -124,7 +124,7 @@ impl Service<AmqpRequest> for AmqpService {
                     Ok(lapin::publisher_confirm::Confirmation::Nack(_)) => Err(AmqpError::Nack),
                     Err(error) => Err(AmqpError::AcknowledgementFailed { error }),
                     Ok(_) => {
-                        bytes_sent.emit(ByteSize(byte_size));
+                        bytes_sent.increment(byte_size as u64);
                         Ok(AmqpResponse {
                             json_size: req.metadata.into_events_estimated_json_encoded_byte_size(),
                         })

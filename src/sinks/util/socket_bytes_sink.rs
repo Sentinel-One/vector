@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     io::{Error as IoError, ErrorKind},
     marker::Unpin,
@@ -17,7 +18,6 @@ use vector_lib::{
 
 use super::EncodedEvent;
 use crate::internal_events::{SocketEventsSent, SocketMode};
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 
 const MAX_PENDING_ITEMS: usize = 1_000;
 
@@ -53,7 +53,7 @@ where
         inner: T,
         shutdown_check: impl Fn(&mut T) -> ShutdownCheck + Send + 'static,
         socket_mode: SocketMode,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         Self {
             inner: FramedWrite::new(inner, BytesCodec::new()),
@@ -73,7 +73,7 @@ where
 struct State {
     socket_mode: SocketMode,
     /// Counts `component_sent_bytes_total`; the sink holds it for its whole life.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
     events_total: usize,
     event_bytes: JsonSize,
     bytes_total: usize,
@@ -93,7 +93,7 @@ impl State {
                     count: self.events_total as u64,
                     byte_size: self.event_bytes,
                 });
-                self.bytes_sent.emit(ByteSize(self.bytes_total));
+                self.bytes_sent.increment(self.bytes_total as u64);
             }
 
             self.events_total = 0;

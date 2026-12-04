@@ -1,10 +1,10 @@
+use metrics::Counter;
 use aws_sdk_kinesis::operation::describe_stream::DescribeStreamError;
 use aws_sdk_kinesis::operation::put_records::PutRecordsError;
 use aws_smithy_runtime_api::client::{orchestrator::HttpResponse, result::SdkError};
 use futures::FutureExt;
 use snafu::Snafu;
 use vector_lib::configurable::{component::GenerateConfig, configurable_component};
-use vector_lib::internal_event::{BytesSent, Registered};
 
 use crate::sinks::util::retries::RetryAction;
 use crate::{
@@ -101,7 +101,7 @@ impl KinesisStreamsSinkConfig {
     pub async fn create_client(
         &self,
         proxy: &ProxyConfig,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<KinesisClient> {
         create_sink_client::<KinesisClientBuilder>(
             &KinesisClientBuilder {},

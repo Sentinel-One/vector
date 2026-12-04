@@ -109,7 +109,7 @@ pub static TRANSFORM_TESTS: LazyLock<ComponentTests> = LazyLock::new(|| Componen
 pub static SINK_TESTS: LazyLock<ComponentTests> = LazyLock::new(|| {
     ComponentTests {
         // EventsReceived is emitted in the topology. The bytes counter is held by the sink's
-        // service and has no `BytesSent` event or `protocol`/`endpoint` tags.
+        // service and has no `protocol`/`endpoint` tags.
         events: &["EventsSent"],
         tagged_counters: &[],
         untagged_counters: &[
@@ -123,7 +123,7 @@ pub static SINK_TESTS: LazyLock<ComponentTests> = LazyLock::new(|| {
 /// The component test specification for sinks with source and service identification.
 pub static DATA_VOLUME_SINK_TESTS: LazyLock<ComponentTests> = LazyLock::new(|| {
     ComponentTests {
-        // EventsReceived is emitted in the topology. `BytesSent` is no longer required: a sink
+        // EventsReceived is emitted in the topology. The sent-bytes counter is no longer required: a sink
         // that holds the handle from `SinkContext::bytes_sent` registers it at build time, before
         // the compliance wrapper clears the recorded event names.
         events: &["EventsSent"],

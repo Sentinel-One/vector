@@ -1,3 +1,4 @@
+use metrics::{counter, Counter};
 use std::{
     io,
     os::fd::{AsFd, BorrowedFd},
@@ -17,10 +18,7 @@ use tokio::{
 };
 use tokio_util::codec::Encoder;
 use vector_lib::json_size::JsonSize;
-use vector_lib::{
-    configurable::configurable_component,
-    internal_event::{BytesSent, Registered},
-};
+use vector_lib::configurable::configurable_component;
 use vector_lib::{ByteSizeOf, EstimatedJsonEncodedSizeOf};
 
 use crate::{
@@ -81,7 +79,7 @@ impl UnixSinkConfig {
             + Sync
             + 'static,
         unix_mode: UnixMode,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<(VectorSink, Healthcheck)> {
         let connector = UnixConnector::new(self.path.clone(), unix_mode);
         let sink = UnixSink::new(connector.clone(), transformer, encoder, bytes_sent);
@@ -185,18 +183,18 @@ where
     transformer: Transformer,
     encoder: E,
     /// Counts `component_sent_bytes_total` in stream mode; each (re)connection gets a clone.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl<E> UnixSink<E>
 where
     E: Encoder<Event, Error = vector_lib::codecs::encoding::Error> + Clone + Send + Sync,
 {
-    pub fn new(
+    pub const fn new(
         connector: UnixConnector,
         transformer: Transformer,
         encoder: E,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         Self {
             connector,
@@ -276,7 +274,7 @@ where
     }
 
     async fn run_datagram(self: Box<Self>, input: BoxStream<'_, Event>) -> Result<(), ()> {
-        let bytes_sent = register!(BytesSent);
+        let bytes_sent = counter!("component_sent_bytes_total");
         let mut input = input.peekable();
 
         let mut encoder = self.encoder.clone();

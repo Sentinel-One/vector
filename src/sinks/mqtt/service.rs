@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::task::{Context, Poll};
 
 use crate::sinks::prelude::*;
@@ -5,7 +6,6 @@ use bytes::Bytes;
 use futures::future::BoxFuture;
 use rumqttc::{AsyncClient, ClientError};
 use snafu::Snafu;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 
 use super::config::MqttQoS;
 
@@ -51,7 +51,7 @@ pub(super) struct MqttService {
     pub(super) quality_of_service: MqttQoS,
     pub(super) retain: bool,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    pub(super) bytes_sent: Registered<BytesSent>,
+    pub(super) bytes_sent: Counter,
 }
 
 #[derive(Debug, Snafu)]
@@ -83,7 +83,7 @@ impl Service<MqttRequest> for MqttService {
                 .await;
             match res {
                 Ok(()) => {
-                    bytes_sent.emit(ByteSize(byte_size));
+                    bytes_sent.increment(byte_size as u64);
                     Ok(MqttResponse {
                         json_size: req.metadata.into_events_estimated_json_encoded_byte_size(),
                     })

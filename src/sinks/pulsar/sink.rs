@@ -1,10 +1,10 @@
+use metrics::Counter;
 use async_trait::async_trait;
 use bytes::Bytes;
 use pulsar::{Error as PulsarError, Pulsar, TokioExecutor};
 use serde::Serialize;
 use snafu::Snafu;
 use std::collections::HashMap;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vrl::value::KeyString;
 
 use super::{
@@ -80,7 +80,7 @@ impl PulsarSink {
     pub(crate) fn new(
         client: Pulsar<TokioExecutor>,
         config: PulsarSinkConfig,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let producer_opts = config.build_producer_options();
         let transformer = config.encoding.transformer();

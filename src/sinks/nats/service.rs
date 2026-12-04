@@ -1,10 +1,10 @@
+use metrics::Counter;
 use std::{
     sync::Arc,
     task::{Context, Poll},
 };
 
 use futures_util::TryFutureExt;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 
 use crate::sinks::prelude::*;
 
@@ -14,7 +14,7 @@ use super::{config::NatsPublisher, request_builder::NatsRequest, NatsError};
 pub(super) struct NatsService {
     pub(super) publisher: Arc<NatsPublisher>,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    pub(super) bytes_sent: Registered<BytesSent>,
+    pub(super) bytes_sent: Counter,
 }
 
 pub(super) struct NatsResponse {
@@ -55,7 +55,7 @@ impl Service<NatsRequest> for NatsService {
             {
                 Err(error) => Err(NatsError::ServerError { source: error }),
                 Ok(_) => {
-                    bytes_sent.emit(ByteSize(byte_size));
+                    bytes_sent.increment(byte_size as u64);
                     Ok(NatsResponse {
                         metadata: req.metadata,
                     })

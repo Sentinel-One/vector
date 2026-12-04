@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{borrow::Cow, sync::Arc};
 
 use bytes::Bytes;
@@ -5,7 +6,6 @@ use futures_util::future::BoxFuture;
 use http::{Request, StatusCode, Uri};
 use hyper::Body;
 use snafu::{ResultExt, Snafu};
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::lookup::lookup_v2::{OptionalTargetPath, OptionalValuePath};
 use vector_lib::{config::proxy::ProxyConfig, event::EventRef};
 
@@ -61,7 +61,7 @@ pub fn build_http_batch_service(
     endpoint_target: EndpointTarget,
     auto_extract_timestamp: bool,
     path: Option<String>,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 ) -> HttpBatchService<BoxFuture<'static, Result<Request<Bytes>, crate::Error>>, HecRequest> {
     HttpBatchService::new(
         client,

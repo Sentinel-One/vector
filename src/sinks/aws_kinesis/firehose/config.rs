@@ -1,3 +1,4 @@
+use metrics::Counter;
 use aws_sdk_firehose::operation::{
     describe_delivery_stream::DescribeDeliveryStreamError, put_record_batch::PutRecordBatchError,
 };
@@ -5,7 +6,6 @@ use aws_smithy_runtime_api::client::{orchestrator::HttpResponse, result::SdkErro
 use futures::FutureExt;
 use snafu::Snafu;
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Registered};
 
 use crate::sinks::util::retries::RetryAction;
 use crate::{
@@ -104,7 +104,7 @@ impl KinesisFirehoseSinkConfig {
     pub async fn create_client(
         &self,
         proxy: &ProxyConfig,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<KinesisClient> {
         create_sink_client::<KinesisFirehoseClientBuilder>(
             &KinesisFirehoseClientBuilder {},

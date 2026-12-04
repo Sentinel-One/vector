@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
@@ -8,7 +9,6 @@ use futures::{
 use http::Request;
 use hyper::Body;
 use tower::{Service, ServiceExt};
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::stream::DriverResponse;
 use vector_lib::{
     request_metadata::{GroupedCountByteSize, MetaDescriptive},
@@ -54,7 +54,7 @@ impl DatadogEventsService {
         endpoint: http::Uri,
         default_api_key: SensitiveString,
         http_client: HttpClient<Body>,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         let batch_http_service = HttpBatchService::new(
             http_client,

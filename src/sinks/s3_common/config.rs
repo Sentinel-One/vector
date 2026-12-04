@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::collections::{BTreeMap, HashMap};
 
 use aws_sdk_s3::{
@@ -12,7 +13,6 @@ use aws_smithy_runtime_api::{
 use futures::FutureExt;
 use snafu::Snafu;
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Registered};
 
 use super::service::{S3Response, S3Service};
 use crate::{
@@ -369,7 +369,7 @@ pub async fn create_service(
     proxy: &ProxyConfig,
     tls_options: Option<&TlsConfig>,
     force_path_style: impl Into<bool>,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 ) -> crate::Result<S3Service> {
     let endpoint = region.endpoint();
     let region = region.region();

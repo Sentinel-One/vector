@@ -1,8 +1,8 @@
+use metrics::Counter;
 use async_trait::async_trait;
 use futures::{stream::BoxStream, StreamExt};
 use rumqttc::{AsyncClient, EventLoop, MqttOptions};
 use snafu::{ResultExt, Snafu};
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::tls::TlsError;
 
 use crate::internal_events::MqttConnectionError;
@@ -54,7 +54,7 @@ pub struct MqttSink {
     connector: MqttConnector,
     quality_of_service: MqttQoS,
     retain: bool,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 pub(super) struct MqttEvent {
@@ -66,7 +66,7 @@ impl MqttSink {
     pub fn new(
         config: &MqttSinkConfig,
         connector: MqttConnector,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let transformer = config.encoding.transformer();
         let serializer = config.encoding.build()?;

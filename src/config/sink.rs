@@ -1,3 +1,4 @@
+use metrics::{counter, Counter};
 use std::cell::RefCell;
 use vector_common::limits::OperationalLimitsOverride;
 
@@ -13,7 +14,6 @@ use vector_lib::configurable::{
 use vector_lib::{
     config::{AcknowledgementsConfig, GlobalOptions, Input},
     id::Inputs,
-    internal_event::{BytesSent, Registered},
     sink::VectorSink,
 };
 
@@ -264,7 +264,7 @@ pub struct SinkContext {
 
     /// Counts this sink's `component_sent_bytes_total`. The topology builder creates it and keeps it
     /// for the sink's lifetime; a sink gets it from `bytes_sent()`.
-    pub bytes_sent: Registered<BytesSent>,
+    pub bytes_sent: Counter,
 }
 
 impl Default for SinkContext {
@@ -277,7 +277,7 @@ impl Default for SinkContext {
             app_name: crate::get_app_name().to_string(),
             app_name_slug: crate::get_slugified_app_name(),
             extra_context: Default::default(),
-            bytes_sent: register!(BytesSent),
+            bytes_sent: counter!("component_sent_bytes_total"),
         }
     }
 }
@@ -288,7 +288,7 @@ impl SinkContext {
     /// Call it from `SinkConfig::build` and count into it where a send succeeds. Every call returns
     /// a clone of the same handle, which the topology builder created inside the sink's span, so the
     /// series carries `component_id`, `component_kind` and `component_type`.
-    pub fn bytes_sent(&self) -> Registered<BytesSent> {
+    pub fn bytes_sent(&self) -> Counter {
         self.bytes_sent.clone()
     }
 

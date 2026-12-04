@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
@@ -10,7 +11,6 @@ use prost::Message;
 use tonic::{body::BoxBody, IntoRequest};
 use tower::Service;
 use tracing::warn;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 use vector_lib::request_metadata::{GroupedCountByteSize, MetaDescriptive, RequestMetadata};
 use vector_lib::stream::DriverResponse;
 
@@ -27,7 +27,7 @@ pub struct VectorService {
     pub client: proto_vector::Client<HyperSvc>,
     auth: Option<Arc<AuthState>>,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 pub struct VectorResponse {
@@ -73,7 +73,7 @@ impl VectorService {
         uri: Uri,
         compression: bool,
         auth: Option<VectorSinkAuthConfig>,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let mut proto_client = proto_vector::Client::new(HyperSvc {
             uri,
@@ -145,7 +145,7 @@ impl Service<VectorRequest> for VectorService {
                 .client
                 .push_events(request)
                 .map_ok(|_response| {
-                    bytes_sent.emit(ByteSize(byte_size));
+                    bytes_sent.increment(byte_size as u64);
 
                     VectorResponse { events_byte_size }
                 })

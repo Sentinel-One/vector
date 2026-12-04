@@ -1,7 +1,7 @@
+use metrics::Counter;
 use std::sync::Arc;
 
 use snafu::ResultExt;
-use vector_lib::internal_event::{BytesSent, Registered};
 
 use crate::sinks::prelude::*;
 
@@ -23,7 +23,7 @@ pub(super) struct NatsSink {
     encoder: Encoder<()>,
     publisher: Arc<NatsPublisher>,
     subject: Template,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl NatsSink {
@@ -45,7 +45,7 @@ impl NatsSink {
 
     pub(super) async fn new(
         config: NatsSinkConfig,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Result<Self, NatsError> {
         let publisher = Arc::new(config.publisher().await?);
         let transformer = config.encoding.transformer();

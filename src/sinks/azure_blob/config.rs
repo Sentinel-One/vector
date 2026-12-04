@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::sync::Arc;
 
 use azure_storage_blobs::prelude::*;
@@ -6,7 +7,6 @@ use vector_lib::codecs::actions::Transformer;
 use vector_lib::codecs::JsonSerializerConfig;
 use vector_lib::codecs::encoding::{BatchEncodingConfig, BatchSerializerConfig, EventEncodingConfig, SerializerConfig};
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::sensitive_string::SensitiveString;
 
 use super::request_builder::AzureBlobRequestOptions;
@@ -242,7 +242,7 @@ impl AzureBlobSinkConfig {
     pub fn build_processor(
         &self,
         client: Arc<ContainerClient>,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<VectorSink> {
         let request_limits = self.request.into_settings();
         let service = ServiceBuilder::new()

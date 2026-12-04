@@ -4,6 +4,7 @@ pub mod region;
 pub mod timeout;
 
 pub use auth::{AwsAuthentication, ImdsAuthentication};
+use metrics::Counter;
 use aws_config::{
     meta::region::ProvideRegion, retry::RetryConfig, timeout::TimeoutConfig, Region, SdkConfig,
 };
@@ -48,7 +49,6 @@ pub use timeout::AwsTimeout;
 use crate::config::ProxyConfig;
 use crate::http::{build_proxy_connector, build_tls_connector, status};
 use crate::tls::{MaybeTlsSettings, TlsConfig};
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 
 static RETRIABLE_CODES: OnceLock<RegexSet> = OnceLock::new();
 
@@ -219,7 +219,7 @@ pub async fn create_sink_client<T>(
     proxy: &ProxyConfig,
     tls_options: Option<&TlsConfig>,
     timeout: Option<&AwsTimeout>,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 ) -> crate::Result<T::Client>
 where
     T: ClientBuilder,
@@ -374,7 +374,7 @@ pub async fn sign_request(
 #[derive(Debug)]
 struct AwsHttpClient<T> {
     http: T,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl<T> HttpClient for AwsHttpClient<T>
@@ -398,7 +398,7 @@ where
 #[derive(Clone, Debug)]
 struct AwsConnector<T> {
     http: T,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl<T> HttpConnector for AwsConnector<T>
@@ -422,7 +422,7 @@ where
             let byte_size = measured_bytes.load(Ordering::Relaxed);
             if let Ok(result) = result {
                 if result.status().is_success() {
-                    bytes_sent.emit(ByteSize(byte_size));
+                    bytes_sent.increment(byte_size as u64);
                 }
             }
         }))
@@ -494,7 +494,7 @@ mod byte_counting_tests {
     /// Sends one SQS request to a local server that answers with `status`, with a sink client when
     /// `bytes_sent` is given and a plain client otherwise, and waits for the SDK to finish with it.
     /// The SDK may not parse the empty answer, which is fine: only the request bytes matter here.
-    async fn send_one_request(status: StatusCode, bytes_sent: Option<Registered<BytesSent>>) {
+    async fn send_one_request(status: StatusCode, bytes_sent: Option<Counter>) {
         let addr = next_addr();
         let (_requests, trigger, server) = build_test_server_status(addr, status);
         tokio::spawn(server);

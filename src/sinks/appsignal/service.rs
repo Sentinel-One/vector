@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::task::Poll;
 
 use bytes::Bytes;
@@ -9,7 +10,6 @@ use http::{header::AUTHORIZATION, Request, StatusCode, Uri};
 use hyper::Body;
 use tower::{Service, ServiceExt};
 
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::stream::DriverResponse;
 use vector_lib::{
     finalization::EventStatus, request_metadata::GroupedCountByteSize,
@@ -38,7 +38,7 @@ impl AppsignalService {
         endpoint: Uri,
         push_api_key: SensitiveString,
         compression: Compression,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         let batch_service = HttpBatchService::new(
             http_client,

@@ -1,7 +1,7 @@
+use metrics::Counter;
 use aws_sdk_sqs::Client as SqsClient;
 
 use crate::aws::RegionOrEndpoint;
-use vector_lib::internal_event::{BytesSent, Registered};
 
 use crate::config::{
     AcknowledgementsConfig, DataType, GenerateConfig, Input, ProxyConfig, SinkConfig, SinkContext,
@@ -51,7 +51,7 @@ impl SqsSinkConfig {
     pub(super) async fn create_client(
         &self,
         proxy: &ProxyConfig,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<SqsClient> {
         create_sink_client::<SqsClientBuilder>(
             &SqsClientBuilder {},

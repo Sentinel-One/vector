@@ -8,6 +8,7 @@
 //! - Error handling
 //! - Limitation
 
+use metrics::Counter;
 use std::{fmt, task::Poll};
 
 use bytes::Bytes;
@@ -15,7 +16,6 @@ use opendal::Operator;
 use snafu::Snafu;
 use tracing::Instrument;
 use vector_lib::codecs::encoding::Framer;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 
 use crate::sinks::{prelude::*, util::partitioner::KeyPartitioner};
 
@@ -108,11 +108,11 @@ where
 pub struct OpenDalService {
     op: Operator,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl OpenDalService {
-    pub fn new(op: Operator, bytes_sent: Registered<BytesSent>) -> OpenDalService {
+    pub const fn new(op: Operator, bytes_sent: Counter) -> OpenDalService {
         OpenDalService { op, bytes_sent }
     }
 }
@@ -252,7 +252,7 @@ impl Service<OpenDalRequest> for OpenDalService {
                 .in_current_span()
                 .await;
             result.map(|_| {
-                bytes_sent.emit(ByteSize(byte_size));
+                bytes_sent.increment(byte_size as u64);
                 OpenDalResponse {
                     events_byte_size: request
                         .request_metadata

@@ -3,6 +3,7 @@ mod integration_tests;
 #[cfg(test)]
 mod tests;
 
+use metrics::Counter;
 use aws_config::Region;
 use aws_sdk_cloudwatch::error::SdkError;
 use aws_sdk_cloudwatch::operation::put_metric_data::PutMetricDataError;
@@ -14,7 +15,6 @@ use futures_util::{future, future::BoxFuture};
 use std::task::{Context, Poll};
 use tower::Service;
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::{sink::VectorSink, ByteSizeOf, EstimatedJsonEncodedSizeOf};
 
 use crate::{
@@ -168,7 +168,7 @@ impl CloudWatchMetricsSinkConfig {
     async fn create_client(
         &self,
         proxy: &ProxyConfig,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<CloudwatchClient> {
         let region = if cfg!(test) {
             // Moto (used for mocking AWS) doesn't recognize 'custom' as valid region name

@@ -1,3 +1,4 @@
+use metrics::Counter;
 use rdkafka::{
     error::KafkaError,
     producer::{BaseProducer, FutureProducer, Producer},
@@ -6,7 +7,6 @@ use rdkafka::{
 use snafu::{ResultExt, Snafu};
 use tokio::time::Duration;
 use tracing::Span;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vrl::path::OwnedTargetPath;
 
 use super::config::KafkaSinkConfig;
@@ -47,7 +47,7 @@ pub(crate) fn create_producer(
 impl KafkaSink {
     pub(crate) fn new(
         config: KafkaSinkConfig,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let producer_config = config.to_rdkafka()?;
         let producer = create_producer(producer_config)?;

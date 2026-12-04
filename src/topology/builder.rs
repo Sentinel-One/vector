@@ -17,7 +17,7 @@ use vector_config::NamedComponent;
 use vector_lib::config::GlobalOptions;
 use vector_lib::config::LogNamespace;
 use vector_lib::internal_event::{
-    self, BytesSent, CountByteSize, EventsSent, InternalEventHandle as _, Registered,
+    self, CountByteSize, EventsSent, InternalEventHandle as _, Registered,
 };
 use vector_lib::transform::update_runtime_schema_definition;
 use vector_lib::{
@@ -644,7 +644,7 @@ impl<'a> Builder<'a> {
                 app_name_slug: crate::get_slugified_app_name(),
                 extra_context: self.extra_context.clone(),
                 // Created here, inside the sink span and before the sink is built.
-                bytes_sent: register!(BytesSent),
+                bytes_sent: counter!("component_sent_bytes_total"),
             };
 
             // Keep a copy for as long as the sink runs. The series then exists from startup for every

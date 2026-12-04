@@ -1,8 +1,8 @@
+use metrics::Counter;
 use opendal::{layers::LoggingLayer, services::Webhdfs, Operator};
 use tower::ServiceBuilder;
 use vector_lib::codecs::{encoding::Framer, JsonSerializerConfig, NewlineDelimitedEncoderConfig};
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::{
     config::{AcknowledgementsConfig, DataType, Input},
     sink::VectorSink,
@@ -136,7 +136,7 @@ impl WebHdfsConfig {
     pub fn build_processor(
         &self,
         op: Operator,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<VectorSink> {
         // Configure our partitioning/batching.
         let batcher_settings = self.batch.into_batcher_settings()?;

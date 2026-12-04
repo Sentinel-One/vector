@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     fmt,
     future::Future,
@@ -20,7 +21,6 @@ use snafu::{ResultExt, Snafu};
 use tower::{Service, ServiceBuilder};
 use tower_http::decompression::DecompressionLayer;
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 use vector_lib::stream::batcher::limiter::ItemBatchSize;
 use vector_lib::{ByteSizeOf, EstimatedJsonEncodedSizeOf};
 
@@ -89,7 +89,7 @@ where
         request_settings: TowerRequestSettings,
         batch_timeout: Duration,
         client: HttpClient,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         Self::with_logic(
             sink,
@@ -117,7 +117,7 @@ where
         request_settings: TowerRequestSettings,
         batch_timeout: Duration,
         client: HttpClient,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         let sink = Arc::new(sink);
 
@@ -234,7 +234,7 @@ where
         request_settings: TowerRequestSettings,
         batch_timeout: Duration,
         client: HttpClient,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         Self::with_retry_logic(
             sink,
@@ -264,7 +264,7 @@ where
         request_settings: TowerRequestSettings,
         batch_timeout: Duration,
         client: HttpClient,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         let sink = Arc::new(sink);
 
@@ -365,14 +365,14 @@ pub struct HttpBatchService<F, B = Bytes> {
     /// Counts `component_sent_bytes_total`. The sink gets it from `SinkContext::bytes_sent()` in
     /// `build()` and passes it in; the service holds it for its whole life, which keeps the series
     /// present from startup and stops it expiring while the sink is idle.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl<F, B> HttpBatchService<F, B> {
     pub fn new(
         inner: HttpClient,
         request_builder: impl Fn(B) -> F + Send + Sync + 'static,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         HttpBatchService {
             inner,
@@ -417,7 +417,7 @@ where
             let response = decompression_service.call(request).await?;
 
             if response.status().is_success() {
-                bytes_sent.emit(ByteSize(byte_size));
+                bytes_sent.increment(byte_size as u64);
             }
 
             let (parts, body) = response.into_parts();
@@ -721,7 +721,7 @@ where
     pub fn new(
         http_client: HttpClient<Body>,
         http_request_builder: B,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         let http_request_builder = Arc::new(http_request_builder);
 

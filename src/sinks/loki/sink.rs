@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{collections::HashMap, num::NonZeroUsize};
 
 use bytes::{Bytes, BytesMut};
@@ -11,7 +12,6 @@ use super::{
     service::{LokiRequest, LokiRetryLogic, LokiService},
 };
 use crate::sinks::loki::event::LokiBatchEncoding;
-use vector_lib::internal_event::{BytesSent, Registered};
 use crate::{
     common::expansion::pair_expansion,
     http::HttpClient,
@@ -443,7 +443,7 @@ impl LokiSink {
     pub fn new(
         config: LokiConfig,
         client: HttpClient,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let compression = config.compression;
 

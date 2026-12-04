@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::task::{Context, Poll};
 
 #[cfg(feature = "aws-core")]
@@ -7,7 +8,6 @@ use aws_types::region::Region;
 
 use bytes::Bytes;
 use http::Uri;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 
 use super::request_builder::RemoteWriteRequest;
 use crate::{
@@ -36,7 +36,7 @@ pub(super) struct RemoteWriteService {
     pub(super) client: HttpClient,
     pub(super) compression: super::Compression,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    pub(super) bytes_sent: Registered<BytesSent>,
+    pub(super) bytes_sent: Counter,
 }
 
 impl Service<RemoteWriteRequest> for RemoteWriteService {
@@ -77,7 +77,7 @@ impl Service<RemoteWriteRequest> for RemoteWriteService {
             let http_response = hyper::Response::from_parts(parts, body);
 
             if http_response.status().is_success() {
-                bytes_sent.emit(ByteSize(raw_byte_size));
+                bytes_sent.increment(raw_byte_size as u64);
             }
 
             Ok(HttpResponse {

@@ -1,8 +1,8 @@
+use metrics::Counter;
 use std::{convert::TryFrom, sync::Arc};
 
 use indoc::indoc;
 use tower::ServiceBuilder;
-use vector_lib::internal_event::{BytesSent, Registered};
 
 use vector_lib::{
     config::proxy::ProxyConfig, configurable::configurable_component, schema::meaning,
@@ -95,7 +95,7 @@ impl DatadogLogsConfig {
         dd_common: &DatadogCommonConfig,
         client: HttpClient,
         dd_evp_origin: String,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<VectorSink> {
         let default_api_key: Arc<str> = Arc::from(dd_common.default_api_key.inner());
         let request_limits = self.request.tower.into_settings();

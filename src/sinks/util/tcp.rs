@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     io::ErrorKind,
     net::SocketAddr,
@@ -17,7 +18,6 @@ use tokio::{
 };
 use tokio_util::codec::Encoder;
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::json_size::JsonSize;
 use vector_lib::{ByteSizeOf, EstimatedJsonEncodedSizeOf};
 
@@ -111,7 +111,7 @@ impl TcpSinkConfig {
             + Send
             + Sync
             + 'static,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<(VectorSink, Healthcheck)> {
         let uri = self.address.parse::<http::Uri>()?;
         let host = uri.host().ok_or(SinkBuildError::MissingHost)?.to_string();
@@ -226,18 +226,18 @@ where
     transformer: Transformer,
     encoder: E,
     /// Counts `component_sent_bytes_total`; each (re)connection gets a clone.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl<E> TcpSink<E>
 where
     E: Encoder<Event, Error = vector_lib::codecs::encoding::Error> + Clone + Send + Sync + 'static,
 {
-    fn new(
+    const fn new(
         connector: TcpConnector,
         transformer: Transformer,
         encoder: E,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Self {
         Self {
             connector,

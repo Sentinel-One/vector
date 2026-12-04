@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::task::{Context, Poll};
@@ -15,7 +16,6 @@ use vector_lib::finalization::{EventFinalizers, EventStatus, Finalizable};
 use vector_lib::request_metadata::{GroupedCountByteSize, MetaDescriptive, RequestMetadata};
 use vector_lib::stream::DriverResponse;
 
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 
 use crate::sinks::util::retries::RetryLogic;
 
@@ -51,7 +51,7 @@ pub struct DatabendService {
     file_format_options: BTreeMap<&'static str, &'static str>,
     copy_options: BTreeMap<&'static str, &'static str>,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 #[derive(Clone)]
@@ -98,7 +98,7 @@ impl DatabendService {
         table: String,
         file_format_options: BTreeMap<&'static str, &'static str>,
         copy_options: BTreeMap<&'static str, &'static str>,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> Result<Self, DatabendError> {
         if table.is_empty() {
             return Err(DatabendError::BadArgument("table is required".to_string()));
@@ -162,7 +162,7 @@ impl Service<DatabendRequest> for DatabendService {
             let metadata = request.get_metadata().clone();
             let byte_size = request.data.len();
             service.insert_with_stage(request.data).await?;
-            service.bytes_sent.emit(ByteSize(byte_size));
+            service.bytes_sent.increment(byte_size as u64);
             Ok(DatabendResponse { metadata })
         };
         Box::pin(future)

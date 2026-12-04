@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     sync::Arc,
     task::{Context, Poll},
@@ -5,7 +6,6 @@ use std::{
 
 use bytes::Bytes;
 use futures::future::BoxFuture;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 use headers::HeaderName;
 use http::{
     header::{CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE},
@@ -91,7 +91,7 @@ pub struct LogApiService {
     user_provided_headers: IndexMap<HeaderName, HeaderValue>,
     dd_evp_headers: IndexMap<HeaderName, HeaderValue>,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl LogApiService {
@@ -100,7 +100,7 @@ impl LogApiService {
         uri: Uri,
         headers: IndexMap<String, String>,
         dd_evp_origin: String,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let user_provided_headers = validate_headers(&headers)?;
 
@@ -170,7 +170,7 @@ impl Service<LogApiRequest> for LogApiService {
         Box::pin(async move {
             DatadogApiError::from_result(client.call(http_request).in_current_span().await).map(
                 |_| {
-                    bytes_sent.emit(ByteSize(raw_byte_size));
+                    bytes_sent.increment(raw_byte_size as u64);
                     LogApiResponse {
                         event_status: EventStatus::Delivered,
                         events_byte_size,

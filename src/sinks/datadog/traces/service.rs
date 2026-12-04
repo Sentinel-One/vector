@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     collections::BTreeMap,
     task::{Context, Poll},
@@ -5,7 +6,6 @@ use std::{
 
 use bytes::{Buf, Bytes};
 use futures::future::BoxFuture;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 use http::{Request, StatusCode, Uri};
 use hyper::Body;
 use snafu::ResultExt;
@@ -120,11 +120,11 @@ impl DriverResponse for TraceApiResponse {
 pub struct TraceApiService {
     client: HttpClient,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl TraceApiService {
-    pub fn new(client: HttpClient, bytes_sent: Registered<BytesSent>) -> Self {
+    pub const fn new(client: HttpClient, bytes_sent: Counter) -> Self {
         Self { client, bytes_sent }
     }
 }
@@ -158,7 +158,7 @@ impl Service<TraceApiRequest> for TraceApiService {
             let body = body.copy_to_bytes(body.remaining());
 
             if parts.status.is_success() {
-                bytes_sent.emit(ByteSize(uncompressed_size));
+                bytes_sent.increment(uncompressed_size as u64);
             }
 
             Ok(TraceApiResponse {

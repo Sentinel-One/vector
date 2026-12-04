@@ -1,7 +1,7 @@
+use metrics::Counter;
 use std::future;
 
 use redis::{aio::ConnectionManager, RedisError};
-use vector_lib::internal_event::{BytesSent, Registered};
 
 use crate::sinks::{prelude::*, util::retries::RetryAction};
 
@@ -20,14 +20,14 @@ pub(super) struct RedisSink {
     data_type: super::DataType,
     key: Template,
     batcher_settings: BatcherSettings,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl RedisSink {
     pub(super) fn new(
         config: &RedisSinkConfig,
         conn: ConnectionManager,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let method = config.list_option.map(|option| option.method);
         let data_type = match config.data_type {

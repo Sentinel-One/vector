@@ -1,7 +1,7 @@
+use metrics::Counter;
 use aws_sdk_sns::Client as SnsClient;
 
 use crate::aws::RegionOrEndpoint;
-use vector_lib::internal_event::{BytesSent, Registered};
 
 use crate::config::{
     AcknowledgementsConfig, DataType, GenerateConfig, Input, ProxyConfig, SinkConfig, SinkContext,
@@ -50,7 +50,7 @@ impl SnsSinkConfig {
     pub(super) async fn create_client(
         &self,
         proxy: &ProxyConfig,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<SnsClient> {
         create_sink_client::<SnsClientBuilder>(
             &SnsClientBuilder {},

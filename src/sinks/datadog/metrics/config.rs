@@ -1,9 +1,9 @@
+use metrics::Counter;
 use std::sync::OnceLock;
 
 use http::Uri;
 use snafu::ResultExt;
 use tower::ServiceBuilder;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::config::proxy::ProxyConfig;
 use vector_lib::configurable::configurable_component;
 
@@ -255,7 +255,7 @@ impl DatadogMetricsConfig {
         &self,
         dd_common: &DatadogCommonConfig,
         client: HttpClient,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<VectorSink> {
         let batcher_settings = self.batch.into_batcher_settings()?;
 

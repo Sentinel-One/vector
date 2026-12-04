@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::sync::LazyLock;
 use std::task::{Context, Poll};
 
@@ -10,7 +11,6 @@ use hyper::Body;
 use openssl::{base64, hash, pkey, sign};
 use regex::Regex;
 use tracing::Instrument;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 use vector_lib::lookup::lookup_v2::OwnedValuePath;
 
 use crate::{http::HttpClient, sinks::prelude::*};
@@ -88,7 +88,7 @@ pub struct AzureMonitorLogsService {
     shared_key: pkey::PKey<pkey::Private>,
     default_headers: HeaderMap,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl AzureMonitorLogsService {
@@ -101,7 +101,7 @@ impl AzureMonitorLogsService {
         log_type: &str,
         time_generated_key: Option<OwnedValuePath>,
         shared_key: pkey::PKey<pkey::Private>,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let mut parts = endpoint.into_parts();
         parts.path_and_query = Some(
@@ -243,7 +243,7 @@ impl Service<AzureMonitorLogsRequest> for AzureMonitorLogsService {
             let http_request = http_request?;
             let response = client.call(http_request).in_current_span().await?;
             if response.status().is_success() {
-                bytes_sent.emit(ByteSize(request.metadata.request_encoded_size()));
+                bytes_sent.increment(request.metadata.request_encoded_size() as u64);
             }
             Ok(AzureMonitorLogsResponse {
                 http_status: response.status(),

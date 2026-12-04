@@ -1,10 +1,10 @@
+use metrics::Counter;
 use aws_sdk_cloudwatchlogs::Client as CloudwatchLogsClient;
 use futures::FutureExt;
 use serde::{de, Deserialize, Deserializer};
 use tower::ServiceBuilder;
 use vector_lib::codecs::JsonSerializerConfig;
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::schema;
 use vrl::value::Kind;
 
@@ -171,7 +171,7 @@ impl CloudwatchLogsSinkConfig {
     pub async fn create_client(
         &self,
         proxy: &ProxyConfig,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<CloudwatchLogsClient> {
         create_sink_client::<CloudwatchLogsClientBuilder>(
             &CloudwatchLogsClientBuilder {},

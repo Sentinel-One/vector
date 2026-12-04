@@ -1,9 +1,9 @@
+use metrics::Counter;
 use std::sync::{Arc, Mutex};
 
 use http::Uri;
 use indoc::indoc;
 use snafu::ResultExt;
-use vector_lib::internal_event::{BytesSent, Registered};
 use tokio::sync::oneshot::{channel, Sender};
 use tower::ServiceBuilder;
 use vector_lib::config::{proxy::ProxyConfig, AcknowledgementsConfig};
@@ -132,7 +132,7 @@ impl DatadogTracesConfig {
         &self,
         dd_common: &DatadogCommonConfig,
         client: HttpClient,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<VectorSink> {
         let default_api_key: Arc<str> = Arc::from(dd_common.default_api_key.inner());
         let request_limits = self.request.into_settings();

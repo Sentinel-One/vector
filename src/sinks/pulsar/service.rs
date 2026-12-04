@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -6,7 +7,6 @@ use bytes::Bytes;
 use pulsar::producer::Message;
 use pulsar::{Error as PulsarError, Executor, MultiTopicProducer, ProducerOptions, Pulsar};
 use tokio::sync::Mutex;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 
 use crate::internal_events::PulsarSendingError;
 use crate::sinks::{prelude::*, pulsar::request_builder::PulsarMetadata};
@@ -53,7 +53,7 @@ pub struct PulsarService<Exe: Executor> {
     // needs to be `mut`, and the `Service::call()` returns a Future.
     producer: Arc<Mutex<MultiTopicProducer<Exe>>>,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl<Exe: Executor> PulsarService<Exe> {
@@ -61,7 +61,7 @@ impl<Exe: Executor> PulsarService<Exe> {
         pulsar_client: Pulsar<Exe>,
         producer_options: ProducerOptions,
         producer_name: Option<String>,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> PulsarService<Exe> {
         let mut builder = pulsar_client.producer().with_options(producer_options);
 
@@ -139,7 +139,7 @@ impl<Exe: Executor> Service<PulsarRequest> for PulsarService<Exe> {
             match fut {
                 Ok(resp) => match resp.await {
                     Ok(_) => {
-                        bytes_sent.emit(ByteSize(byte_size));
+                        bytes_sent.increment(byte_size as u64);
                         Ok(PulsarResponse {
                             event_byte_size: request
                                 .request_metadata

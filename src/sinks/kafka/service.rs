@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -15,7 +16,6 @@ use rdkafka::{
     types::RDKafkaErrorCode,
 };
 use vector_lib::config;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 
 use crate::{kafka::KafkaStatisticsContext, sinks::prelude::*};
 
@@ -90,13 +90,13 @@ pub struct KafkaService {
     records_blocked: Arc<AtomicUsize>,
 
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl KafkaService {
     pub(crate) fn new(
         kafka_producer: FutureProducer<KafkaStatisticsContext>,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> KafkaService {
         KafkaService {
             kafka_producer,
@@ -156,7 +156,7 @@ impl Service<KafkaRequest> for KafkaService {
                             .await
                             .expect("producer unexpectedly dropped")
                             .map(|_| {
-                                this.bytes_sent.emit(ByteSize(raw_byte_size));
+                                this.bytes_sent.increment(raw_byte_size as u64);
                                 KafkaResponse {
                                     event_byte_size,
                                     event_status: EventStatus::Delivered,

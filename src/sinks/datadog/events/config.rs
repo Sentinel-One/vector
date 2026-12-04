@@ -1,8 +1,8 @@
+use metrics::Counter;
 use indoc::indoc;
 use tower::ServiceBuilder;
 use vector_lib::config::proxy::ProxyConfig;
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Registered};
 use vector_lib::schema;
 use vrl::value::Kind;
 
@@ -59,7 +59,7 @@ impl DatadogEventsConfig {
         &self,
         dd_common: &DatadogCommonConfig,
         client: HttpClient,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> crate::Result<VectorSink> {
         let service = DatadogEventsService::new(
             dd_common.get_api_endpoint("/api/v1/events")?,

@@ -1,8 +1,8 @@
+use metrics::Counter;
 use std::task::{Context, Poll};
 
 use futures_util::future::BoxFuture;
 use tower::Service;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 use vector_lib::stream::DriverResponse;
 use vector_lib::{
     finalization::{EventFinalizers, EventStatus, Finalizable},
@@ -59,7 +59,7 @@ impl DriverResponse for StatsdResponse {
 pub struct StatsdService<T> {
     transport: T,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl<T> StatsdService<T> {
@@ -67,7 +67,7 @@ impl<T> StatsdService<T> {
     ///
     /// The `transport` service is responsible for sending the actual encoded requests to the downstream
     /// endpoint.
-    pub fn from_transport(transport: T, bytes_sent: Registered<BytesSent>) -> Self {
+    pub const fn from_transport(transport: T, bytes_sent: Counter) -> Self {
         Self {
             transport,
             bytes_sent,
@@ -104,7 +104,7 @@ where
             send_future
                 .await
                 .map(|_| {
-                    bytes_sent.emit(ByteSize(byte_size));
+                    bytes_sent.increment(byte_size as u64);
                     StatsdResponse { metadata }
                 })
                 .map_err(Into::into)

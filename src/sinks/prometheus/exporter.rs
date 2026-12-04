@@ -1,3 +1,4 @@
+use metrics::{counter, Counter};
 use std::{
     convert::Infallible,
     hash::Hash,
@@ -26,7 +27,7 @@ use tracing::{Instrument, Span};
 use vector_lib::configurable::configurable_component;
 use vector_lib::{
     internal_event::{
-        ByteSize, BytesSent, CountByteSize, EventsSent, InternalEventHandle as _, Output,
+        CountByteSize, EventsSent, InternalEventHandle as _, Output,
         Registered,
     },
     ByteSizeOf, EstimatedJsonEncodedSizeOf,
@@ -344,7 +345,7 @@ struct Handler {
     default_namespace: Option<String>,
     buckets: Box<[f64]>,
     quantiles: Box<[f64]>,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
     events_sent: Registered<EventsSent>,
 }
 
@@ -398,7 +399,7 @@ impl Handler {
                 );
 
                 self.events_sent.emit(CountByteSize(count, byte_size));
-                self.bytes_sent.emit(ByteSize(body_size));
+                self.bytes_sent.increment(body_size as u64);
             }
 
             (true, _, _) => {
@@ -425,7 +426,7 @@ impl PrometheusExporter {
         }
 
         let handler = Handler {
-            bytes_sent: register!(BytesSent),
+            bytes_sent: counter!("component_sent_bytes_total"),
             events_sent: register!(EventsSent::from(Output(None))),
             default_namespace: self.config.default_namespace.clone(),
             buckets: self.config.buckets.clone().into(),

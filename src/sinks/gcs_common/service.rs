@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::task::Poll;
 
 use bytes::Bytes;
@@ -8,7 +9,6 @@ use http::{
 };
 use hyper::Body;
 use tower::Service;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle as _, Registered};
 use vector_lib::request_metadata::{GroupedCountByteSize, MetaDescriptive, RequestMetadata};
 use vector_lib::stream::DriverResponse;
 
@@ -24,15 +24,15 @@ pub struct GcsService {
     base_url: String,
     auth: GcpAuthenticator,
     /// Counts `component_sent_bytes_total`; held for the life of the service.
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl GcsService {
-    pub fn new(
+    pub const fn new(
         client: HttpClient,
         base_url: String,
         auth: GcpAuthenticator,
-        bytes_sent: Registered<BytesSent>,
+        bytes_sent: Counter,
     ) -> GcsService {
         GcsService {
             client,
@@ -147,7 +147,7 @@ impl Service<GcsRequest> for GcsService {
             let result = client.call(http_request).await;
             result.map(|inner| {
                 if inner.status().is_success() {
-                    bytes_sent.emit(ByteSize(byte_size));
+                    bytes_sent.increment(byte_size as u64);
                 }
                 GcsResponse { inner, metadata }
             })
