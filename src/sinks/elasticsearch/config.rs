@@ -585,7 +585,7 @@ impl SinkConfig for ElasticsearchConfig {
                     self.compression.clone(),
                     rej_ctx,
                     compression_limits,
-                    cx.bytes_sent(),
+                    cx.bytes_sent.clone(),
                 );
 
                 (endpoint, service)

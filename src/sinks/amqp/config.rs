@@ -99,7 +99,7 @@ impl GenerateConfig for AmqpSinkConfig {
 #[typetag::serde(name = "amqp")]
 impl SinkConfig for AmqpSinkConfig {
     async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
-        let sink = AmqpSink::new(self.clone(), cx.bytes_sent()).await?;
+        let sink = AmqpSink::new(self.clone(), cx.bytes_sent.clone()).await?;
         let hc = healthcheck(Arc::clone(&sink.channel)).boxed();
         Ok((VectorSink::from_event_streamsink(sink), hc))
     }

@@ -147,7 +147,7 @@ impl SinkConfig for VectorConfig {
             .clone()
             .map(|uri| uri.uri)
             .unwrap_or_else(|| uri.clone());
-        let bytes_sent = cx.bytes_sent();
+        let bytes_sent = cx.bytes_sent.clone();
         let healthcheck_client = VectorService::new(
             client.clone(),
             healthcheck_uri,

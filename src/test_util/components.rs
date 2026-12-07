@@ -179,18 +179,28 @@ pub fn init_test() {
     event_test_util::clear_recorded_events();
 }
 
-/// Value of `component_sent_bytes_total` in this test's metrics registry, or `None` if the series
-/// does not exist. Call `init_test()` first so the registry belongs to this test.
-pub fn sent_bytes_total() -> Option<f64> {
+/// The `component_sent_bytes_total` series in this test's metrics registry, or `None` if it does not
+/// exist. With `component_id`, only the series of that component matches. Call `init_test()` first
+/// so the registry belongs to this test.
+pub fn sent_bytes_series(component_id: Option<&str>) -> Option<Metric> {
     Controller::get()
         .expect("metrics are initialized")
         .capture_metrics()
         .into_iter()
-        .find(|metric| metric.name() == "component_sent_bytes_total")
-        .map(|metric| match metric.value() {
-            MetricValue::Counter { value } => *value,
-            other => panic!("unexpected metric value {other:?}"),
+        .find(|metric| {
+            metric.name() == "component_sent_bytes_total"
+                && component_id
+                    .map_or(true, |id| metric.tag_value("component_id").as_deref() == Some(id))
         })
+}
+
+/// Value of `component_sent_bytes_total` in this test's metrics registry, or `None` if the series
+/// does not exist. Call `init_test()` first so the registry belongs to this test.
+pub fn sent_bytes_total() -> Option<f64> {
+    sent_bytes_series(None).map(|metric| match metric.value() {
+        MetricValue::Counter { value } => *value,
+        other => panic!("unexpected metric value {other:?}"),
+    })
 }
 
 /// Builds the sink from `config` and asserts that its `component_sent_bytes_total` series exists at

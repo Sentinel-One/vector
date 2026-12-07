@@ -457,7 +457,7 @@ mod tests {
             EndpointTarget::Event,
             false,
             None,
-            crate::config::SinkContext::default().bytes_sent(),
+            crate::config::SinkContext::default().bytes_sent,
         );
         HecService::new(
             BoxService::new(http_service),
@@ -517,7 +517,7 @@ mod tests {
             EndpointTarget::Event,
             false,
             None,
-            crate::config::SinkContext::default().bytes_sent(),
+            crate::config::SinkContext::default().bytes_sent,
         );
         HecService::new(
             BoxService::new(http_service),
@@ -844,7 +844,7 @@ mod tests {
             EndpointTarget::Event,
             false,
             None,
-            crate::config::SinkContext::default().bytes_sent(),
+            crate::config::SinkContext::default().bytes_sent,
         );
 
         let mut service = HecService::new(
@@ -893,7 +893,7 @@ mod tests {
             EndpointTarget::Event,
             false,
             None,
-            crate::config::SinkContext::default().bytes_sent(),
+            crate::config::SinkContext::default().bytes_sent,
         );
 
         let mut service = HecService::new(
@@ -957,7 +957,7 @@ mod tests {
             EndpointTarget::Event,
             false,
             None,
-            crate::config::SinkContext::default().bytes_sent(),
+            crate::config::SinkContext::default().bytes_sent,
         );
 
         let mut service = HecService::new(

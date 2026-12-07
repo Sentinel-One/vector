@@ -893,7 +893,7 @@ mod test {
             .build(
                 Default::default(),
                 encoder,
-                crate::config::SinkContext::default().bytes_sent(),
+                crate::config::SinkContext::default().bytes_sent,
             )
             .unwrap();
 

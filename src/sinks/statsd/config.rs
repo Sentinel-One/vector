@@ -134,7 +134,7 @@ impl SinkConfig for StatsdSinkConfig {
         let healthcheck = connector.healthcheck();
 
         let sink = StatsdSink::new(
-            StatsdService::from_transport(service, cx.bytes_sent()),
+            StatsdService::from_transport(service, cx.bytes_sent.clone()),
             batcher_settings,
             request_builder,
         );

@@ -360,7 +360,7 @@ impl HecLogsSinkConfig {
                 self.endpoint_target,
                 self.auto_extract_timestamp.unwrap_or_default(),
                 self.path.clone(),
-                cx.bytes_sent(),
+                cx.bytes_sent.clone(),
             ));
 
         let rej_ctx = Arc::new(HecRejectionContext {

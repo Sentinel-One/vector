@@ -147,7 +147,7 @@ impl_generate_config_from_default!(MqttSinkConfig);
 impl SinkConfig for MqttSinkConfig {
     async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
         let connector = self.build_connector()?;
-        let sink = MqttSink::new(self, connector.clone(), cx.bytes_sent())?;
+        let sink = MqttSink::new(self, connector.clone(), cx.bytes_sent.clone())?;
 
         Ok((
             VectorSink::from_event_streamsink(sink),

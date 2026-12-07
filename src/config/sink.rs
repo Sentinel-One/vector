@@ -263,7 +263,7 @@ pub struct SinkContext {
     pub extra_context: ExtraContext,
 
     /// Counts this sink's `component_sent_bytes_total`. The topology builder creates it and keeps it
-    /// for the sink's lifetime; a sink gets it from `bytes_sent()`.
+    /// for the sink's lifetime; a sink clones it from here in `SinkConfig::build`.
     pub bytes_sent: Counter,
 }
 
@@ -283,15 +283,6 @@ impl Default for SinkContext {
 }
 
 impl SinkContext {
-    /// Handle that counts the bytes a sink sent into `component_sent_bytes_total`.
-    ///
-    /// Call it from `SinkConfig::build` and count into it where a send succeeds. Every call returns
-    /// a clone of the same handle, which the topology builder created inside the sink's span, so the
-    /// series carries `component_id`, `component_kind` and `component_type`.
-    pub fn bytes_sent(&self) -> Counter {
-        self.bytes_sent.clone()
-    }
-
     pub const fn globals(&self) -> &GlobalOptions {
         &self.globals
     }

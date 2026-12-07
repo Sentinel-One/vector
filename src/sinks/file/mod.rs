@@ -242,7 +242,6 @@ pub struct FileSink {
     files: ExpiringHashMap<PathBuf, OutFile>,
     compression: Compression,
     events_sent: Registered<EventsSent>,
-    /// Counts `component_sent_bytes_total`; held for the life of the sink.
     bytes_sent: Counter,
 }
 
@@ -277,7 +276,7 @@ impl FileSink {
             files: ExpiringHashMap::default(),
             compression: config.compression,
             events_sent: register!(EventsSent::from(Output(None))),
-            bytes_sent: cx.bytes_sent(),
+            bytes_sent: cx.bytes_sent.clone(),
         })
     }
 

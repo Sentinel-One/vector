@@ -546,7 +546,7 @@ mod byte_counting_tests {
         init_test();
 
         // The handle is created before the client sends anything.
-        let handle = SinkContext::default().bytes_sent();
+        let handle = SinkContext::default().bytes_sent;
         assert_eq!(sent_bytes_total(), Some(0.0));
 
         send_one_request(StatusCode::OK, Some(handle)).await;
@@ -557,7 +557,7 @@ mod byte_counting_tests {
     async fn sink_client_does_not_count_failed_requests() {
         init_test();
 
-        let handle = SinkContext::default().bytes_sent();
+        let handle = SinkContext::default().bytes_sent;
         // 400 is not retried by the SDK, so exactly one failed request is sent.
         send_one_request(StatusCode::BAD_REQUEST, Some(handle)).await;
         assert_eq!(sent_bytes_total(), Some(0.0));

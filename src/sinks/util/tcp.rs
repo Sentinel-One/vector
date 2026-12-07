@@ -225,7 +225,6 @@ where
     connector: TcpConnector,
     transformer: Transformer,
     encoder: E,
-    /// Counts `component_sent_bytes_total`; each (re)connection gets a clone.
     bytes_sent: Counter,
 }
 

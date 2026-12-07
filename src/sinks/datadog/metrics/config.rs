@@ -183,7 +183,7 @@ impl SinkConfig for DatadogMetricsConfig {
         let global = cx.extra_context.get_or_default::<datadog::Options>();
         let dd_common = self.local_dd_common.with_globals(global)?;
         let healthcheck = dd_common.build_healthcheck(client.clone())?;
-        let sink = self.build_sink(&dd_common, client, cx.bytes_sent())?;
+        let sink = self.build_sink(&dd_common, client, cx.bytes_sent.clone())?;
 
         Ok((sink, healthcheck))
     }

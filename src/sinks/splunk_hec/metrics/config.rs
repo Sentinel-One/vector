@@ -210,7 +210,7 @@ impl HecMetricsSinkConfig {
                 EndpointTarget::Event,
                 false,
                 self.path.clone(),
-                cx.bytes_sent(),
+                cx.bytes_sent.clone(),
             ));
 
         let rej_ctx = Arc::new(HecRejectionContext {

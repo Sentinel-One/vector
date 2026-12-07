@@ -138,7 +138,7 @@ impl SinkConfig for AppsignalConfig {
             client.clone(),
         )
         .boxed();
-        let sink = self.build_sink(client, cx.bytes_sent())?;
+        let sink = self.build_sink(client, cx.bytes_sent.clone())?;
 
         Ok((sink, healthcheck))
     }

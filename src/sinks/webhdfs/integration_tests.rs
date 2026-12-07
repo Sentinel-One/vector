@@ -55,7 +55,7 @@ async fn hdfs_rotate_files_after_the_buffer_size_is_reached() {
     let sink = config
         .build_processor(
             op.clone(),
-            crate::config::SinkContext::default().bytes_sent(),
+            crate::config::SinkContext::default().bytes_sent,
         )
         .unwrap();
 

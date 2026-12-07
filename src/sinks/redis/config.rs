@@ -141,7 +141,7 @@ impl SinkConfig for RedisSinkConfig {
         }
         let conn = self.build_client().await.context(RedisCreateFailedSnafu)?;
         let healthcheck = RedisSinkConfig::healthcheck(conn.clone()).boxed();
-        let sink = RedisSink::new(self, conn, cx.bytes_sent())?;
+        let sink = RedisSink::new(self, conn, cx.bytes_sent.clone())?;
         Ok((super::VectorSink::from_event_streamsink(sink), healthcheck))
     }
 

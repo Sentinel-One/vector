@@ -23,7 +23,6 @@ pub struct GcsService {
     client: HttpClient,
     base_url: String,
     auth: GcpAuthenticator,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 

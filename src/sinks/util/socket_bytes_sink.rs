@@ -72,7 +72,6 @@ where
 
 struct State {
     socket_mode: SocketMode,
-    /// Counts `component_sent_bytes_total`; the sink holds it for its whole life.
     bytes_sent: Counter,
     events_total: usize,
     event_bytes: JsonSize,

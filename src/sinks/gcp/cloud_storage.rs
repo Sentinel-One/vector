@@ -293,7 +293,7 @@ impl GcsSinkConfig {
                 client,
                 base_uri.to_string(),
                 auth,
-                cx.bytes_sent(),
+                cx.bytes_sent.clone(),
             ));
 
         let request_settings = RequestSettings::new(self, cx)?;

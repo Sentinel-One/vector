@@ -137,7 +137,7 @@ impl SinkConfig for GreptimeDBMetricsConfig {
         let request_settings = self.request.into_settings();
         let service = ServiceBuilder::new()
             .settings(request_settings, GreptimeDBGrpcRetryLogic)
-            .service(GreptimeDBGrpcService::try_new(self, cx.bytes_sent())?);
+            .service(GreptimeDBGrpcService::try_new(self, cx.bytes_sent.clone())?);
         let sink = sink::GreptimeDBGrpcSink {
             service,
             batch_settings: self.batch.into_batcher_settings()?,

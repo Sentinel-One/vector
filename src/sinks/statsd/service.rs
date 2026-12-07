@@ -58,7 +58,6 @@ impl DriverResponse for StatsdResponse {
 #[derive(Clone)]
 pub struct StatsdService<T> {
     transport: T,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 
@@ -145,7 +144,7 @@ mod tests {
         init_test();
 
         let transport = service_fn(|_payload: Vec<u8>| ready(Ok::<(), io::Error>(())));
-        let _service = StatsdService::from_transport(transport, SinkContext::default().bytes_sent());
+        let _service = StatsdService::from_transport(transport, SinkContext::default().bytes_sent);
 
         assert_eq!(sent_bytes_total(), Some(0.0));
     }
@@ -154,7 +153,7 @@ mod tests {
     async fn sent_bytes_counts_only_successful_sends() {
         init_test();
 
-        let handle = SinkContext::default().bytes_sent();
+        let handle = SinkContext::default().bytes_sent;
 
         // A transport that fails adds nothing to the counter.
         let failing = service_fn(|_payload: Vec<u8>| {

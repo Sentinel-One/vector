@@ -177,7 +177,7 @@ impl AzureMonitorLogsConfig {
             &self.log_type,
             time_generated_key.clone(),
             shared_key,
-            cx.bytes_sent(),
+            cx.bytes_sent.clone(),
         )?;
         let healthcheck = service.healthcheck();
 

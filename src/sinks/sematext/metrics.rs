@@ -139,7 +139,7 @@ impl SinkConfig for SematextMetricsConfig {
             self.clone(),
             write_uri(&endpoint)?,
             client,
-            cx.bytes_sent(),
+            cx.bytes_sent.clone(),
         )?;
 
         Ok((sink, healthcheck))

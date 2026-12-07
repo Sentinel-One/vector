@@ -73,7 +73,7 @@ impl SinkConfig for SnsSinkConfig {
         &self,
         cx: SinkContext,
     ) -> crate::Result<(crate::sinks::VectorSink, crate::sinks::Healthcheck)> {
-        let client = self.create_client(&cx.proxy, cx.bytes_sent()).await?;
+        let client = self.create_client(&cx.proxy, cx.bytes_sent.clone()).await?;
 
         let publisher = SnsMessagePublisher::new(client.clone(), self.topic_arn.clone());
 

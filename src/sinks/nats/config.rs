@@ -115,7 +115,7 @@ impl GenerateConfig for NatsSinkConfig {
 #[typetag::serde(name = "nats")]
 impl SinkConfig for NatsSinkConfig {
     async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
-        let sink = NatsSink::new(self.clone(), cx.bytes_sent()).await?;
+        let sink = NatsSink::new(self.clone(), cx.bytes_sent.clone()).await?;
         let healthcheck = healthcheck(self.clone()).boxed();
         Ok((VectorSink::from_event_streamsink(sink), healthcheck))
     }

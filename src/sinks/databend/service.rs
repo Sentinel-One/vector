@@ -50,7 +50,6 @@ pub struct DatabendService {
     table: String,
     file_format_options: BTreeMap<&'static str, &'static str>,
     copy_options: BTreeMap<&'static str, &'static str>,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 
@@ -187,7 +186,7 @@ mod tests {
             "table".to_string(),
             BTreeMap::new(),
             BTreeMap::new(),
-            SinkContext::default().bytes_sent(),
+            SinkContext::default().bytes_sent,
         )
         .unwrap();
 

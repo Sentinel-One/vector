@@ -87,7 +87,6 @@ pub struct AzureMonitorLogsService {
     customer_id: String,
     shared_key: pkey::PKey<pkey::Private>,
     default_headers: HeaderMap,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 

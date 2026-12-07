@@ -1,4 +1,4 @@
-use metrics::{counter, Counter};
+use metrics::Counter;
 use std::{
     io,
     os::fd::{AsFd, BorrowedFd},
@@ -182,7 +182,6 @@ where
     connector: UnixConnector,
     transformer: Transformer,
     encoder: E,
-    /// Counts `component_sent_bytes_total` in stream mode; each (re)connection gets a clone.
     bytes_sent: Counter,
 }
 
@@ -274,7 +273,6 @@ where
     }
 
     async fn run_datagram(self: Box<Self>, input: BoxStream<'_, Event>) -> Result<(), ()> {
-        let bytes_sent = counter!("component_sent_bytes_total");
         let mut input = input.peekable();
 
         let mut encoder = self.encoder.clone();
@@ -291,7 +289,7 @@ where
                 DatagramSocket::Unix(socket, self.connector.path.clone()),
                 &self.transformer,
                 &mut encoder,
-                &bytes_sent,
+                &self.bytes_sent,
             )
             .await;
         }
@@ -339,7 +337,7 @@ mod tests {
                 Default::default(),
                 Encoder::<()>::new(TextSerializerConfig::default().build().into()),
                 UnixMode::Stream,
-                crate::config::SinkContext::default().bytes_sent()
+                crate::config::SinkContext::default().bytes_sent
             )
             .unwrap()
             .1
@@ -351,7 +349,7 @@ mod tests {
                     Default::default(),
                     Encoder::<()>::new(TextSerializerConfig::default().build().into()),
                     UnixMode::Datagram,
-                crate::config::SinkContext::default().bytes_sent()
+                crate::config::SinkContext::default().bytes_sent
                 )
                 .unwrap()
                 .1
@@ -366,7 +364,7 @@ mod tests {
                 Default::default(),
                 Encoder::<()>::new(TextSerializerConfig::default().build().into()),
                 UnixMode::Stream,
-                crate::config::SinkContext::default().bytes_sent()
+                crate::config::SinkContext::default().bytes_sent
             )
             .unwrap()
             .1
@@ -377,7 +375,7 @@ mod tests {
                 Default::default(),
                 Encoder::<()>::new(TextSerializerConfig::default().build().into()),
                 UnixMode::Datagram,
-                crate::config::SinkContext::default().bytes_sent()
+                crate::config::SinkContext::default().bytes_sent
             )
             .unwrap()
             .1
@@ -409,7 +407,7 @@ mod tests {
                         TextSerializerConfig::default().build().into(),
                     ),
                     UnixMode::Stream,
-                    crate::config::SinkContext::default().bytes_sent(),
+                    crate::config::SinkContext::default().bytes_sent,
                 )
                 .unwrap();
             sink.run(events).await
@@ -462,7 +460,7 @@ mod tests {
                     TextSerializerConfig::default().build().into(),
                 ),
                 UnixMode::Datagram,
-                crate::config::SinkContext::default().bytes_sent()
+                crate::config::SinkContext::default().bytes_sent
             )
             .unwrap();
 

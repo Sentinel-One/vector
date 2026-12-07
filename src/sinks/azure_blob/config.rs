@@ -221,7 +221,7 @@ impl SinkConfig for AzureBlobSinkConfig {
             self.container_name.clone(),
             Arc::clone(&client),
         )?;
-        let sink = self.build_processor(client, cx.bytes_sent())?;
+        let sink = self.build_processor(client, cx.bytes_sent.clone())?;
         Ok((sink, healthcheck))
     }
 

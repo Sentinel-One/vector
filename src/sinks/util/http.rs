@@ -362,9 +362,6 @@ where
 pub struct HttpBatchService<F, B = Bytes> {
     inner: HttpClient<Body>,
     request_builder: Arc<dyn Fn(B) -> F + Send + Sync>,
-    /// Counts `component_sent_bytes_total`. The sink gets it from `SinkContext::bytes_sent()` in
-    /// `build()` and passes it in; the service holds it for its whole life, which keeps the series
-    /// present from startup and stops it expiring while the sink is idle.
     bytes_sent: Counter,
 }
 
@@ -829,7 +826,7 @@ mod test {
                     http::Request::post(&uri).body(body).map_err(Into::into),
                 ))
             },
-            SinkContext::default().bytes_sent(),
+            SinkContext::default().bytes_sent,
         );
 
         let (tx, rx) = futures::channel::mpsc::channel(10);
@@ -868,23 +865,6 @@ mod test {
         assert_eq!(body.unwrap(), "hello");
     }
 
-    /// Value of `component_sent_bytes_total` in this test's registry, and whether it has a
-    /// `protocol` tag. `None` if the series does not exist.
-    fn sent_bytes_total() -> Option<(f64, bool)> {
-        let controller = vector_lib::metrics::Controller::get().expect("metrics are initialized");
-        controller
-            .capture_metrics()
-            .into_iter()
-            .find(|metric| metric.name() == "component_sent_bytes_total")
-            .map(|metric| {
-                let value = match metric.value() {
-                    vector_lib::event::MetricValue::Counter { value } => *value,
-                    other => panic!("unexpected metric value {other:?}"),
-                };
-                (value, metric.tag_value("protocol").is_some())
-            })
-    }
-
     fn test_batch_service(
         uri: Uri,
     ) -> HttpBatchService<futures::future::Ready<Result<http::Request<Bytes>, crate::Error>>> {
@@ -892,7 +872,7 @@ mod test {
         HttpBatchService::new(
             client,
             move |body: Bytes| ready(http::Request::post(&uri).body(body).map_err(Into::into)),
-            SinkContext::default().bytes_sent(),
+            SinkContext::default().bytes_sent,
         )
     }
 
@@ -930,7 +910,7 @@ mod test {
         let _service = test_batch_service(uri);
 
         // The series is there, at zero, as soon as the service is built.
-        assert_eq!(sent_bytes_total(), Some((0.0, false)));
+        assert_eq!(crate::test_util::components::sent_bytes_total(), Some(0.0));
     }
 
     #[tokio::test]
@@ -940,14 +920,14 @@ mod test {
         let mut service = test_batch_service(start_status_server().await);
 
         service.call(Bytes::from("hello")).await.unwrap();
-        assert_eq!(sent_bytes_total(), Some((5.0, false)));
+        assert_eq!(crate::test_util::components::sent_bytes_total(), Some(5.0));
 
         // A 500 response is returned to the caller but adds nothing to the counter.
         let response = service.call(Bytes::from("fail!!")).await.unwrap();
         assert_eq!(response.status(), 500);
-        assert_eq!(sent_bytes_total(), Some((5.0, false)));
+        assert_eq!(crate::test_util::components::sent_bytes_total(), Some(5.0));
 
         service.call(Bytes::from("again")).await.unwrap();
-        assert_eq!(sent_bytes_total(), Some((10.0, false)));
+        assert_eq!(crate::test_util::components::sent_bytes_total(), Some(10.0));
     }
 }

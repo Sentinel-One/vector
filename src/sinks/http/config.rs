@@ -243,7 +243,7 @@ impl SinkConfig for HttpSinkConfig {
             validate_payload_wrapper(&self.payload_prefix, &self.payload_suffix, &encoder)?;
 
         let client = self.build_http_client(&cx)?;
-        let bytes_sent = cx.bytes_sent();
+        let bytes_sent = cx.bytes_sent.clone();
 
         let healthcheck = match cx.healthcheck.uri {
             Some(healthcheck_uri) => {

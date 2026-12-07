@@ -32,7 +32,7 @@ async fn svc() -> CloudWatchMetricsSvc {
     let client = config
         .create_client(
             &ProxyConfig::from_env(),
-            crate::config::SinkContext::default().bytes_sent(),
+            crate::config::SinkContext::default().bytes_sent,
         )
         .await
         .unwrap();

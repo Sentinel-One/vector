@@ -128,7 +128,7 @@ impl SinkConfig for StackdriverConfig {
         let service = HttpService::new(
             client,
             stackdriver_metrics_service_request_builder,
-            cx.bytes_sent(),
+            cx.bytes_sent.clone(),
         );
 
         let service = ServiceBuilder::new()

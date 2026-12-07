@@ -13,7 +13,6 @@ use super::{config::NatsPublisher, request_builder::NatsRequest, NatsError};
 #[derive(Clone)]
 pub(super) struct NatsService {
     pub(super) publisher: Arc<NatsPublisher>,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     pub(super) bytes_sent: Counter,
 }
 

@@ -125,7 +125,7 @@ impl SinkConfig for HoneycombConfig {
         let service = HttpService::new(
             client.clone(),
             honeycomb_service_request_builder,
-            cx.bytes_sent(),
+            cx.bytes_sent.clone(),
         );
 
         let request_limits = self.request.into_settings();

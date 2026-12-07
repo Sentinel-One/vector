@@ -649,7 +649,7 @@ impl<'a> Builder<'a> {
 
             // Keep a copy for as long as the sink runs. The series then exists from startup for every
             // sink, and cannot expire while the sink is idle, whether or not the sink uses the handle.
-            let bytes_sent_guard = cx.bytes_sent();
+            let bytes_sent_guard = cx.bytes_sent.clone();
 
             let (sink, healthcheck) = match sink.inner.build(cx).await {
                 Err(error) => {

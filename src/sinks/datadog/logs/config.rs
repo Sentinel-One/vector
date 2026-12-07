@@ -155,7 +155,7 @@ impl SinkConfig for DatadogLogsConfig {
 
         let healthcheck = dd_common.build_healthcheck(client.clone())?;
 
-        let bytes_sent = cx.bytes_sent();
+        let bytes_sent = cx.bytes_sent.clone();
         let sink = self.build_processor(&dd_common, client, cx.app_name_slug, bytes_sent)?;
 
         Ok((sink, healthcheck))

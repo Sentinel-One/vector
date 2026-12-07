@@ -227,7 +227,7 @@ impl SinkConfig for LokiConfig {
             }
         }
 
-        let bytes_sent = cx.bytes_sent();
+        let bytes_sent = cx.bytes_sent.clone();
         let client = self.build_client(cx)?;
 
         let config = LokiConfig {

@@ -356,7 +356,7 @@ impl SinkConfig for PulsarSinkConfig {
             .await
             .context(super::sink::CreatePulsarSinkSnafu)?;
 
-        let sink = PulsarSink::new(client, self.clone(), cx.bytes_sent())?;
+        let sink = PulsarSink::new(client, self.clone(), cx.bytes_sent.clone())?;
 
         let hc = healthcheck(self.clone()).boxed();
 

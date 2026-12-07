@@ -1,4 +1,4 @@
-use metrics::counter;
+use metrics::Counter;
 use std::{
     io,
     num::NonZeroU64,
@@ -35,12 +35,14 @@ pub struct WebSocketSink {
     connector: WebSocketConnector,
     ping_interval: Option<NonZeroU64>,
     ping_timeout: Option<NonZeroU64>,
+    bytes_sent: Counter,
 }
 
 impl WebSocketSink {
     pub(crate) fn new(
         config: &WebSocketSinkConfig,
         connector: WebSocketConnector,
+        bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let transformer = config.encoding.transformer();
         let serializer = config.encoding.build()?;
@@ -52,6 +54,7 @@ impl WebSocketSink {
             connector,
             ping_interval: config.common.ping_interval,
             ping_timeout: config.common.ping_timeout,
+            bytes_sent,
         })
     }
 
@@ -116,7 +119,6 @@ impl WebSocketSink {
         }
         let mut last_pong = Instant::now();
 
-        let bytes_sent = counter!("component_sent_bytes_total");
         let events_sent = register!(EventsSent::from(Output(None)));
         let encode_as_binary = self.should_encode_as_binary();
 
@@ -169,7 +171,7 @@ impl WebSocketSink {
 
                             ws_sink.send(message).await.map(|_| {
                                 events_sent.emit(CountByteSize(1, event_byte_size));
-                                bytes_sent.increment(message_len as u64);
+                                self.bytes_sent.increment(message_len as u64);
                             })
                         },
                         Err(_) => {
@@ -246,7 +248,7 @@ mod tests {
         config::{SinkConfig, SinkContext},
         http::Auth,
         test_util::{
-            components::{run_and_assert_sink_compliance, SINK_TAGS},
+            components::{build_run_and_assert_sink_compliance, SINK_TAGS},
             next_addr, random_lines_with_stream, trace_init, CountReceiver,
         },
         tls::{self, MaybeTlsSettings, TlsConfig, TlsEnableableConfig},
@@ -366,11 +368,13 @@ mod tests {
     ) {
         let mut receiver = create_count_receiver(addr, tls, false, auth);
 
-        let context = SinkContext::default();
-        let (sink, _healthcheck) = config.build(context).await.unwrap();
-
         let (lines, events) = random_lines_with_stream(10, 100, None);
-        run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+        build_run_and_assert_sink_compliance(
+            async move { config.build(SinkContext::default()).await.unwrap().0 },
+            events,
+            &SINK_TAGS,
+        )
+        .await;
 
         receiver.connected().await;
 

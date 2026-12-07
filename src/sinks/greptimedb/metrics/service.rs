@@ -15,7 +15,6 @@ use vector_lib::sensitive_string::SensitiveString;
 pub struct GreptimeDBGrpcService {
     /// the client that connects to greptimedb
     client: Arc<Database>,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 

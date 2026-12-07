@@ -1,4 +1,4 @@
-use metrics::{counter, Counter};
+use metrics::Counter;
 use std::{
     convert::Infallible,
     hash::Hash,
@@ -192,7 +192,7 @@ impl GenerateConfig for PrometheusExporterConfig {
 #[async_trait::async_trait]
 #[typetag::serde(name = "prometheus_exporter")]
 impl SinkConfig for PrometheusExporterConfig {
-    async fn build(&self, _cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
+    async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
         if self.flush_period_secs.as_secs() < MIN_FLUSH_PERIOD_SECS {
             return Err(Box::new(BuildError::FlushPeriodTooShort {
                 min: MIN_FLUSH_PERIOD_SECS,
@@ -201,7 +201,7 @@ impl SinkConfig for PrometheusExporterConfig {
 
         validate_quantiles(&self.quantiles)?;
 
-        let sink = PrometheusExporter::new(self.clone());
+        let sink = PrometheusExporter::new(self.clone(), cx.bytes_sent.clone());
         let healthcheck = future::ok(()).boxed();
 
         Ok((VectorSink::from_event_streamsink(sink), healthcheck))
@@ -224,6 +224,7 @@ struct PrometheusExporter {
     server_shutdown_trigger: Option<Trigger>,
     config: PrometheusExporterConfig,
     metrics: Arc<RwLock<IndexMap<MetricRef, (Metric, MetricMetadata)>>>,
+    bytes_sent: Counter,
 }
 
 /// Expiration metadata for a metric.
@@ -412,10 +413,11 @@ impl Handler {
 }
 
 impl PrometheusExporter {
-    fn new(config: PrometheusExporterConfig) -> Self {
+    fn new(config: PrometheusExporterConfig, bytes_sent: Counter) -> Self {
         Self {
             server_shutdown_trigger: None,
             config,
+            bytes_sent,
             metrics: Arc::new(RwLock::new(IndexMap::new())),
         }
     }
@@ -426,7 +428,7 @@ impl PrometheusExporter {
         }
 
         let handler = Handler {
-            bytes_sent: counter!("component_sent_bytes_total"),
+            bytes_sent: self.bytes_sent.clone(),
             events_sent: register!(EventsSent::from(Output(None))),
             default_namespace: self.config.default_namespace.clone(),
             buckets: self.config.buckets.clone().into(),
@@ -622,7 +624,7 @@ mod tests {
         http::HttpClient,
         sinks::prometheus::{distribution_to_agg_histogram, distribution_to_ddsketch},
         test_util::{
-            components::{run_and_assert_sink_compliance, SINK_TAGS},
+            components::{build_run_and_assert_sink_compliance, SINK_TAGS},
             next_addr, random_string, trace_init,
         },
         tls::MaybeTlsSettings,
@@ -914,10 +916,9 @@ mod tests {
         let mut receiver = BatchNotifier::apply_to(&mut events[..]);
         assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
 
-        let (sink, _) = config.build(SinkContext::default()).await.unwrap();
         let (_, delayed_event) = create_metric_gauge(Some("delayed".to_string()), 123.4);
-        let sink_handle = tokio::spawn(run_and_assert_sink_compliance(
-            sink,
+        let sink_handle = tokio::spawn(build_run_and_assert_sink_compliance(
+            async move { config.build(SinkContext::default()).await.unwrap().0 },
             stream::iter(events).chain(stream::once(async move {
                 // Wait a bit to have time to scrape metrics
                 time::sleep(time::Duration::from_millis(500)).await;
@@ -1001,10 +1002,9 @@ mod tests {
         let mut receiver = BatchNotifier::apply_to(&mut events[..]);
         assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
 
-        let (sink, _) = config.build(SinkContext::default()).await.unwrap();
         let (_, delayed_event) = create_metric_gauge(Some("delayed".to_string()), 123.4);
-        let sink_handle = tokio::spawn(run_and_assert_sink_compliance(
-            sink,
+        let sink_handle = tokio::spawn(build_run_and_assert_sink_compliance(
+            async move { config.build(SinkContext::default()).await.unwrap().0 },
             stream::iter(events).chain(stream::once(async move {
                 // Wait a bit to have time to scrape metrics
                 time::sleep(time::Duration::from_millis(500)).await;
@@ -1111,7 +1111,7 @@ mod tests {
             ..Default::default()
         };
 
-        let sink = PrometheusExporter::new(config);
+        let sink = PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
 
         let m1 = Metric::new(
             "absolute",
@@ -1165,7 +1165,7 @@ mod tests {
         };
         let buckets = config.buckets.clone();
 
-        let sink = PrometheusExporter::new(config);
+        let sink = PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
 
         // Define a series of incremental distribution updates.
         let base_summary_metric = Metric::new(
@@ -1284,7 +1284,7 @@ mod tests {
             ..Default::default()
         };
 
-        let sink = PrometheusExporter::new(config);
+        let sink = PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
 
         // Define a series of incremental distribution updates.
         let base_summary_metric = Metric::new(
@@ -1392,7 +1392,7 @@ mod tests {
             ..Default::default()
         };
 
-        let sink = PrometheusExporter::new(config);
+        let sink = PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
 
         let base_absolute_gauge_metric = Metric::new(
             "gauge",
@@ -1465,7 +1465,7 @@ mod integration_tests {
         config::ProxyConfig,
         http::HttpClient,
         test_util::{
-            components::{run_and_assert_sink_compliance, SINK_TAGS},
+            components::{build_run_and_assert_sink_compliance, SINK_TAGS},
             trace_init,
         },
     };
@@ -1543,12 +1543,11 @@ mod integration_tests {
             flush_period_secs: Duration::from_secs(2),
             ..Default::default()
         };
-        let (sink, _) = config.build(SinkContext::default()).await.unwrap();
         let (name, event) = tests::create_metric_gauge(None, 123.4);
         let (_, delayed_event) = tests::create_metric_gauge(Some("delayed".to_string()), 123.4);
 
-        run_and_assert_sink_compliance(
-            sink,
+        build_run_and_assert_sink_compliance(
+            async move { config.build(SinkContext::default()).await.unwrap().0 },
             stream::once(ready(event)).chain(stream::once(async move {
                 // Wait a bit for the prometheus server to scrape the metrics
                 time::sleep(time::Duration::from_secs(2)).await;

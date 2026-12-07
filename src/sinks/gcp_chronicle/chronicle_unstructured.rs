@@ -255,7 +255,7 @@ impl SinkConfig for ChronicleUnstructuredConfig {
 
         let healthcheck = build_healthcheck(client.clone(), &healthcheck_endpoint, creds.clone())?;
         creds.spawn_regenerate_token(&APP_INFO);
-        let sink = self.build_sink(client, endpoint, creds, cx.bytes_sent())?;
+        let sink = self.build_sink(client, endpoint, creds, cx.bytes_sent.clone())?;
 
         Ok((sink, healthcheck))
     }
@@ -522,7 +522,6 @@ pub struct ChronicleService {
     client: HttpClient,
     base_url: String,
     creds: GcpAuthenticator,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 

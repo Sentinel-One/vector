@@ -50,7 +50,6 @@ pub(super) struct MqttService {
     pub(super) client: AsyncClient,
     pub(super) quality_of_service: MqttQoS,
     pub(super) retain: bool,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     pub(super) bytes_sent: Counter,
 }
 

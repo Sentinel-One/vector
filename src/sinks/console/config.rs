@@ -74,7 +74,7 @@ impl GenerateConfig for ConsoleSinkConfig {
 #[async_trait::async_trait]
 #[typetag::serde(name = "console")]
 impl SinkConfig for ConsoleSinkConfig {
-    async fn build(&self, _cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
+    async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
         let transformer = self.encoding.transformer();
         let (framer, serializer) = self.encoding.build(SinkType::StreamBased)?;
         let encoder = Encoder::<Framer>::new(framer, serializer);
@@ -84,11 +84,13 @@ impl SinkConfig for ConsoleSinkConfig {
                 output: io::stdout(),
                 transformer,
                 encoder,
+                bytes_sent: cx.bytes_sent,
             }),
             Target::Stderr => VectorSink::from_event_streamsink(WriterSink {
                 output: io::stderr(),
                 transformer,
                 encoder,
+                bytes_sent: cx.bytes_sent,
             }),
         };
 

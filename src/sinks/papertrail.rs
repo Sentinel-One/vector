@@ -107,7 +107,7 @@ impl SinkConfig for PapertrailConfig {
                 transformer,
                 encoder,
             },
-            cx.bytes_sent(),
+            cx.bytes_sent.clone(),
         )
     }
 

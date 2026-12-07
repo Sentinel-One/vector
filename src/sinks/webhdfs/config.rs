@@ -106,7 +106,7 @@ impl SinkConfig for WebHdfsConfig {
         let check_op = op.clone();
         let healthcheck = Box::pin(async move { Ok(check_op.check().await?) });
 
-        let sink = self.build_processor(op, cx.bytes_sent())?;
+        let sink = self.build_processor(op, cx.bytes_sent.clone())?;
         Ok((sink, healthcheck))
     }
 

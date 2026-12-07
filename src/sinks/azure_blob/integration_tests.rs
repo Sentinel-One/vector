@@ -257,7 +257,7 @@ impl AzureBlobSinkConfig {
         )
         .expect("Failed to create client");
 
-        self.build_processor(client, crate::config::SinkContext::default().bytes_sent())
+        self.build_processor(client, crate::config::SinkContext::default().bytes_sent)
             .expect("Failed to create sink")
     }
 

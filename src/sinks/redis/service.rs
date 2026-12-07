@@ -11,7 +11,6 @@ use super::{config::Method, RedisRequest, RedisSinkError};
 pub struct RedisService {
     pub(super) conn: ConnectionManager,
     pub(super) data_type: super::DataType,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     pub(super) bytes_sent: Counter,
 }
 

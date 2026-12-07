@@ -119,7 +119,6 @@ impl DriverResponse for TraceApiResponse {
 #[derive(Debug, Clone)]
 pub struct TraceApiService {
     client: HttpClient,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 

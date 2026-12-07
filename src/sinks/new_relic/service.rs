@@ -61,7 +61,6 @@ impl DriverResponse for NewRelicApiResponse {
 #[derive(Debug, Clone)]
 pub struct NewRelicApiService {
     pub client: HttpClient,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     pub bytes_sent: Counter,
 }
 
@@ -99,8 +98,10 @@ impl Service<NewRelicApiRequest> for NewRelicApiService {
 
         Box::pin(async move {
             match client.call(http_request).in_current_span().await {
-                Ok(_) => {
-                    bytes_sent.increment(metadata.request_encoded_size() as u64);
+                Ok(response) => {
+                    if response.status().is_success() {
+                        bytes_sent.increment(metadata.request_encoded_size() as u64);
+                    }
                     Ok(NewRelicApiResponse {
                         event_status: EventStatus::Delivered,
                         metadata,

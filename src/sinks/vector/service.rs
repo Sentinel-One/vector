@@ -26,7 +26,6 @@ use crate::{
 pub struct VectorService {
     pub client: proto_vector::Client<HyperSvc>,
     auth: Option<Arc<AuthState>>,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 

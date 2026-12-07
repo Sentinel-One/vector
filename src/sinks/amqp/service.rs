@@ -76,7 +76,6 @@ impl DriverResponse for AmqpResponse {
 /// The tower service that handles the actual sending of data to `AMQP`.
 pub(super) struct AmqpService {
     pub(super) channel: Arc<lapin::Channel>,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     pub(super) bytes_sent: Counter,
 }
 

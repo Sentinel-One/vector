@@ -129,7 +129,7 @@ impl SinkConfig for InfluxDbConfig {
             client.clone(),
         )?;
         validate_quantiles(&self.quantiles)?;
-        let sink = InfluxDbSvc::new(self.clone(), client, cx.bytes_sent())?;
+        let sink = InfluxDbSvc::new(self.clone(), client, cx.bytes_sent.clone())?;
         Ok((sink, healthcheck))
     }
 
@@ -1127,7 +1127,7 @@ mod integration_tests {
             version: "0.1.0".to_string(),
         };
         let client = HttpClient::new(None, cx.proxy(), &app_info).unwrap();
-        let sink = InfluxDbSvc::new(config, client, cx.bytes_sent()).unwrap();
+        let sink = InfluxDbSvc::new(config, client, cx.bytes_sent.clone()).unwrap();
         run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
 
         let mut body = std::collections::HashMap::new();

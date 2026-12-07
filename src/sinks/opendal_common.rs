@@ -107,7 +107,6 @@ where
 #[derive(Debug, Clone)]
 pub struct OpenDalService {
     op: Operator,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 

@@ -142,7 +142,7 @@ impl SinkConfig for ClickhouseConfig {
         let service: HttpService<ClickhouseServiceRequestBuilder, PartitionKey> = HttpService::new(
             client.clone(),
             clickhouse_service_request_builder,
-            cx.bytes_sent(),
+            cx.bytes_sent.clone(),
         );
 
         let request_limits = self.request.into_settings();

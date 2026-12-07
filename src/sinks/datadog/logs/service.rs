@@ -90,7 +90,6 @@ pub struct LogApiService {
     uri: Uri,
     user_provided_headers: IndexMap<HeaderName, HeaderValue>,
     dd_evp_headers: IndexMap<HeaderName, HeaderValue>,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 

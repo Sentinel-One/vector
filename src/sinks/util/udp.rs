@@ -1,4 +1,4 @@
-use metrics::{counter, Counter};
+use metrics::Counter;
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
@@ -82,9 +82,10 @@ impl UdpSinkConfig {
             + Send
             + Sync
             + 'static,
+        bytes_sent: Counter,
     ) -> crate::Result<(VectorSink, Healthcheck)> {
         let connector = self.build_connector()?;
-        let sink = UdpSink::new(connector.clone(), transformer, encoder);
+        let sink = UdpSink::new(connector.clone(), transformer, encoder, bytes_sent);
         Ok((
             VectorSink::from_event_streamsink(sink),
             async move { connector.healthcheck().await }.boxed(),
@@ -174,12 +175,17 @@ impl<E> UdpSink<E>
 where
     E: Encoder<Event, Error = vector_lib::codecs::encoding::Error> + Clone + Send + Sync,
 {
-    fn new(connector: UdpConnector, transformer: Transformer, encoder: E) -> Self {
+    fn new(
+        connector: UdpConnector,
+        transformer: Transformer,
+        encoder: E,
+        bytes_sent: Counter,
+    ) -> Self {
         Self {
             connector,
             transformer,
             encoder,
-            bytes_sent: counter!("component_sent_bytes_total"),
+            bytes_sent,
         }
     }
 }

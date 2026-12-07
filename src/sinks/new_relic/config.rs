@@ -150,7 +150,7 @@ impl SinkConfig for NewRelicConfig {
             .settings(request_limits, NewRelicApiRetry)
             .service(NewRelicApiService {
                 client,
-                bytes_sent: cx.bytes_sent(),
+                bytes_sent: cx.bytes_sent.clone(),
             });
 
         let sink = NewRelicSink {

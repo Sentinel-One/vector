@@ -83,7 +83,6 @@ impl MetaDescriptive for LokiRequest {
 pub struct LokiService {
     endpoint: UriSerde,
     client: HttpClient,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 

@@ -35,7 +35,6 @@ pub(super) struct RemoteWriteService {
     pub(super) auth: Option<Auth>,
     pub(super) client: HttpClient,
     pub(super) compression: super::Compression,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     pub(super) bytes_sent: Counter,
 }
 

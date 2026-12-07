@@ -132,13 +132,13 @@ impl SinkConfig for SocketSinkConfig {
                 let transformer = encoding.transformer();
                 let (framer, serializer) = encoding.build(SinkType::StreamBased)?;
                 let encoder = Encoder::<Framer>::new(framer, serializer);
-                config.build(transformer, encoder, cx.bytes_sent())
+                config.build(transformer, encoder, cx.bytes_sent.clone())
             }
             Mode::Udp(UdpMode { config, encoding }) => {
                 let transformer = encoding.transformer();
                 let serializer = encoding.build()?;
                 let encoder = Encoder::<()>::new(serializer);
-                config.build(transformer, encoder)
+                config.build(transformer, encoder, cx.bytes_sent.clone())
             }
             #[cfg(unix)]
             Mode::UnixStream(UnixMode { config, encoding }) => {
@@ -149,7 +149,7 @@ impl SinkConfig for SocketSinkConfig {
                     transformer,
                     encoder,
                     super::util::service::net::UnixMode::Stream,
-                    cx.bytes_sent(),
+                    cx.bytes_sent.clone(),
                 )
             }
             #[cfg(unix)]
@@ -161,7 +161,7 @@ impl SinkConfig for SocketSinkConfig {
                     transformer,
                     encoder,
                     super::util::service::net::UnixMode::Datagram,
-                    cx.bytes_sent(),
+                    cx.bytes_sent.clone(),
                 )
             }
         }
@@ -261,8 +261,8 @@ mod test {
             acknowledgements: Default::default(),
         };
 
-        let context = SinkContext::default();
         assert_sink_compliance(&SINK_TAGS, async move {
+            let context = SinkContext::default();
             let (sink, _healthcheck) = config.build(context).await.unwrap();
 
             let event = Event::Log(LogEvent::from("raw log line"));

@@ -15,7 +15,6 @@ use crate::sinks::azure_common::config::{AzureBlobRequest, AzureBlobResponse};
 #[derive(Clone)]
 pub struct AzureBlobService {
     client: Arc<ContainerClient>,
-    /// Counts `component_sent_bytes_total`; held for the life of the service.
     bytes_sent: Counter,
 }
 

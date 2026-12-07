@@ -180,7 +180,7 @@ impl SinkConfig for DatabendConfig {
             self.table.clone(),
             file_format_options,
             copy_options,
-            cx.bytes_sent(),
+            cx.bytes_sent.clone(),
         )?;
         let service = ServiceBuilder::new()
             .settings(request_settings, DatabendRetryLogic)

@@ -188,14 +188,7 @@ async fn sink_has_the_sent_bytes_series_from_startup() {
 
     let (topology, _) = start_topology(config.build().unwrap(), false).await;
 
-    let series = Controller::get()
-        .unwrap()
-        .capture_metrics()
-        .into_iter()
-        .find(|metric| {
-            metric.name() == "component_sent_bytes_total"
-                && metric.tag_value("component_id").as_deref() == Some("out1")
-        })
+    let series = crate::test_util::components::sent_bytes_series(Some("out1"))
         .expect("the sink has a component_sent_bytes_total series");
 
     assert!(matches!(series.value(), MetricValue::Counter { value } if *value == 0.0));

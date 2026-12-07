@@ -1,4 +1,4 @@
-use metrics::counter;
+use metrics::Counter;
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -29,15 +29,17 @@ pub struct BlackholeSink {
     total_raw_bytes: Arc<AtomicUsize>,
     config: BlackholeConfig,
     last: Option<Instant>,
+    bytes_sent: Counter,
 }
 
 impl BlackholeSink {
-    pub fn new(config: BlackholeConfig) -> Self {
+    pub fn new(config: BlackholeConfig, bytes_sent: Counter) -> Self {
         BlackholeSink {
             config,
             total_events: Arc::new(AtomicUsize::new(0)),
             total_raw_bytes: Arc::new(AtomicUsize::new(0)),
             last: None,
+            bytes_sent,
         }
     }
 }
@@ -52,7 +54,6 @@ impl StreamSink<EventArray> for BlackholeSink {
         let total_raw_bytes = Arc::clone(&self.total_raw_bytes);
         let (shutdown, mut tripwire) = watch::channel(());
         let events_sent = register!(EventsSent::from(Output(None)));
-        let bytes_sent = counter!("component_sent_bytes_total");
 
         if self.config.print_interval_secs.as_secs() > 0 {
             let interval_dur = self.config.print_interval_secs;
@@ -96,7 +97,7 @@ impl StreamSink<EventArray> for BlackholeSink {
                 .fetch_add(message_len.get(), Ordering::AcqRel);
 
             events_sent.emit(CountByteSize(events.len(), message_len));
-            bytes_sent.increment(message_len.get() as u64);
+            self.bytes_sent.increment(message_len.get() as u64);
         }
 
         // Notify the reporting task to shutdown.
