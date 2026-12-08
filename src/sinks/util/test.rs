@@ -21,28 +21,15 @@ use std::{
 };
 use stream_cancel::{Trigger, Tripwire};
 
-use crate::{
-    config::{SinkConfig, SinkContext},
-    Error,
-};
+use crate::{config::SinkConfig, Error};
 
-pub fn load_sink<T>(config: &str) -> crate::Result<(T, SinkContext)>
+/// Parses the sink config only. Tests build the `SinkContext` themselves where they build the sink,
+/// after the metrics recorder is initialized, so `SinkContext::bytes_sent` is registered in it.
+pub fn load_sink<T>(config: &str) -> crate::Result<T>
 where
     for<'a> T: Deserialize<'a> + SinkConfig,
 {
-    let sink_config: T = toml::from_str(config)?;
-    let cx = SinkContext::default();
-
-    Ok((sink_config, cx))
-}
-
-pub fn load_sink_with_context<T>(config: &str, cx: SinkContext) -> crate::Result<(T, SinkContext)>
-where
-    for<'a> T: Deserialize<'a> + SinkConfig,
-{
-    let sink_config: T = toml::from_str(config)?;
-
-    Ok((sink_config, cx))
+    Ok(toml::from_str(config)?)
 }
 
 pub fn build_test_server(

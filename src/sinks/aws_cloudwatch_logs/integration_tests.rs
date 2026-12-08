@@ -457,7 +457,13 @@ async fn cloudwatch_healthcheck() {
         acknowledgements: Default::default(),
     };
 
-    let client = config.create_client(&ProxyConfig::default()).await.unwrap();
+    let client = config
+        .create_client(
+            &ProxyConfig::default(),
+            crate::config::SinkContext::default().bytes_sent,
+        )
+        .await
+        .unwrap();
     healthcheck(config, client).await.unwrap();
 }
 

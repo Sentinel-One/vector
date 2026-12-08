@@ -643,12 +643,9 @@ impl<'a> Builder<'a> {
                 app_name: crate::get_app_name().to_string(),
                 app_name_slug: crate::get_slugified_app_name(),
                 extra_context: self.extra_context.clone(),
-                // Created here, inside the sink span and before the sink is built.
                 bytes_sent: counter!("component_sent_bytes_total"),
             };
 
-            // Keep a copy for as long as the sink runs. The series then exists from startup for every
-            // sink, and cannot expire while the sink is idle, whether or not the sink uses the handle.
             let bytes_sent_guard = cx.bytes_sent.clone();
 
             let (sink, healthcheck) = match sink.inner.build(cx).await {
@@ -660,6 +657,9 @@ impl<'a> Builder<'a> {
             };
 
             let sink = async move {
+                // Keep a copy for as long as the sink runs. The series then exists from startup for
+                // every sink, and cannot expire while the sink is idle, whether or not the sink uses
+                // the handle.
                 let _bytes_sent_guard = bytes_sent_guard;
                 debug!("Sink starting.");
 

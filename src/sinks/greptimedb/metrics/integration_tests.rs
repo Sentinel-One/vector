@@ -22,7 +22,7 @@ async fn test_greptimedb_sink() {
         std::env::var("GREPTIMEDB_ENDPOINT").unwrap_or_else(|_| "localhost:4001".to_owned())
     );
 
-    let (config, _) = load_sink::<GreptimeDBMetricsConfig>(&cfg).unwrap();
+    let config = load_sink::<GreptimeDBMetricsConfig>(&cfg).unwrap();
     let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
 
     let query_client = query_client();
@@ -78,7 +78,7 @@ new_naming = true
         std::env::var("GREPTIMEDB_ENDPOINT").unwrap_or_else(|_| "localhost:4001".to_owned())
     );
 
-    let (config, _) = load_sink::<GreptimeDBMetricsConfig>(&cfg).unwrap();
+    let config = load_sink::<GreptimeDBMetricsConfig>(&cfg).unwrap();
     let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
 
     let query_client = query_client();

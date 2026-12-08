@@ -759,7 +759,8 @@ mod tests {
         "#},
             config
         );
-        let (mut config, cx) = load_sink::<InfluxDbLogsConfig>(&config).unwrap();
+        let mut config = load_sink::<InfluxDbLogsConfig>(&config).unwrap();
+        let cx = SinkContext::default();
 
         // Make sure we can build the config
         _ = config.build(cx.clone()).await.unwrap();
@@ -800,12 +801,7 @@ mod tests {
         if batch_status == BatchStatus::Delivered {
             // Built inside the compliance wrapper, after it installs the metrics recorder.
             let sink = async { config.build(SinkContext::default()).await };
-            build_run_and_assert_sink_compliance(
-                sink,
-                stream::iter(events),
-                &HTTP_SINK_TAGS,
-            )
-            .await;
+            build_run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
         } else {
             let (sink, _) = config.build(cx).await.unwrap();
             run_and_assert_sink_error(sink, stream::iter(events), &COMPONENT_ERROR_TAGS).await;

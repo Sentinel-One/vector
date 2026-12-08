@@ -46,7 +46,8 @@ async fn build_sink(codec: &str, remove_timestamp: bool) -> (uuid::Uuid, VectorS
         loki_address(),
     );
 
-    let (mut config, cx) = load_sink::<LokiConfig>(&config).unwrap();
+    let mut config = load_sink::<LokiConfig>(&config).unwrap();
+    let cx = crate::config::SinkContext::default();
 
     let test_name = config
         .labels
@@ -78,7 +79,8 @@ async fn build_sink_with_compression(codec: &str, compression: &str) -> (uuid::U
         compression
     );
 
-    let (mut config, cx) = load_sink::<LokiConfig>(&config).unwrap();
+    let mut config = load_sink::<LokiConfig>(&config).unwrap();
+    let cx = crate::config::SinkContext::default();
 
     let test_name = config
         .labels
@@ -330,7 +332,8 @@ async fn many_streams() {
             encoding.codec = "text"
             tenant_id = "default"
         "#;
-    let (config, cx) = load_sink::<LokiConfig>(config.as_str()).unwrap();
+    let config = load_sink::<LokiConfig>(config.as_str()).unwrap();
+    let cx = crate::config::SinkContext::default();
 
     let (sink, _) = config.build(cx).await.unwrap();
 
@@ -390,7 +393,8 @@ async fn interpolate_stream_key() {
             encoding.codec = "text"
             tenant_id = "default"
         "#;
-    let (mut config, cx) = load_sink::<LokiConfig>(config.as_str()).unwrap();
+    let mut config = load_sink::<LokiConfig>(config.as_str()).unwrap();
+    let cx = crate::config::SinkContext::default();
     config.labels.insert(
         Template::try_from("{{ stream_key }}").unwrap(),
         Template::try_from(stream.to_string()).unwrap(),
@@ -437,7 +441,8 @@ async fn many_tenants() {
             encoding.codec = "text"
             tenant_id = "{{ tenant_id }}"
         "#;
-    let (mut config, cx) = load_sink::<LokiConfig>(config.as_str()).unwrap();
+    let mut config = load_sink::<LokiConfig>(config.as_str()).unwrap();
+    let cx = crate::config::SinkContext::default();
 
     let test_name = config
         .labels
@@ -628,7 +633,8 @@ async fn test_out_of_order_events(
             encoding.codec = "text"
             tenant_id = "default"
         "#;
-    let (mut config, cx) = load_sink::<LokiConfig>(config.as_str()).unwrap();
+    let mut config = load_sink::<LokiConfig>(config.as_str()).unwrap();
+    let cx = crate::config::SinkContext::default();
     config.out_of_order_action = action;
     config.labels.insert(
         Template::try_from("test_name").unwrap(),

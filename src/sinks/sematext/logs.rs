@@ -178,10 +178,11 @@ mod tests {
 
     #[tokio::test]
     async fn smoke() {
-        let (mut config, cx) = load_sink::<SematextLogsConfig>(indoc! {r#"
+        let mut config = load_sink::<SematextLogsConfig>(indoc! {r#"
             token = "mylogtoken"
         "#})
         .unwrap();
+        let cx = SinkContext::default();
 
         // Make sure we can build the config
         _ = config.build(cx).await.unwrap();
@@ -197,8 +198,7 @@ mod tests {
         tokio::spawn(server);
 
         let (expected, events) = random_lines_with_stream(100, 10, None);
-        components::build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS)
-            .await;
+        components::build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
 
         let output = rx.next().await.unwrap();
 

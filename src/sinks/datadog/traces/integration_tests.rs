@@ -26,7 +26,8 @@ async fn to_real_traces_endpoint() {
             .expect("couldn't find the Datadog api key in environment variables");
         assert!(!api_key.is_empty(), "TEST_DATADOG_API_KEY required");
         let config = config.replace("atoken", &api_key);
-        let (config, cx) = load_sink::<DatadogTracesConfig>(config.as_str()).unwrap();
+        let config = load_sink::<DatadogTracesConfig>(config.as_str()).unwrap();
+        let cx = crate::config::SinkContext::default();
 
         let (sink, _) = config.build(cx).await.unwrap();
         let (batch, receiver) = BatchNotifier::new_with_receiver();

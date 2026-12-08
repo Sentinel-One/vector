@@ -7,7 +7,7 @@ use crate::{
     common::datadog,
     config::{SinkConfig, SinkContext},
     extra_context::ExtraContext,
-    sinks::util::test::load_sink_with_context,
+    sinks::util::test::load_sink,
     test_util::{
         components::{build_run_and_assert_sink_compliance, SINK_TAGS},
         next_addr, random_metrics_with_stream,
@@ -19,15 +19,11 @@ use super::config::DatadogMetricsConfig;
 #[tokio::test]
 async fn global_options() {
     let config = "";
-    let cx = SinkContext {
-        extra_context: ExtraContext::single_value(datadog::Options {
-            api_key: Some("global-key".to_string().into()),
-            ..Default::default()
-        }),
-        ..SinkContext::default()
-    };
-    let (mut config, cx) = load_sink_with_context::<DatadogMetricsConfig>(config, cx).unwrap();
-    let extra_context = cx.extra_context.clone();
+    let extra_context = ExtraContext::single_value(datadog::Options {
+        api_key: Some("global-key".to_string().into()),
+        ..Default::default()
+    });
+    let mut config = load_sink::<DatadogMetricsConfig>(config).unwrap();
 
     let addr = next_addr();
     // Swap out the endpoint so we can force send it
@@ -71,15 +67,11 @@ async fn override_global_options() {
         "#};
 
     // Set a global key option, which should be overridden by the option in the component configuration.
-    let cx = SinkContext {
-        extra_context: ExtraContext::single_value(datadog::Options {
-            api_key: Some("global-key".to_string().into()),
-            ..Default::default()
-        }),
-        ..SinkContext::default()
-    };
-    let (mut config, cx) = load_sink_with_context::<DatadogMetricsConfig>(config, cx).unwrap();
-    let extra_context = cx.extra_context.clone();
+    let extra_context = ExtraContext::single_value(datadog::Options {
+        api_key: Some("global-key".to_string().into()),
+        ..Default::default()
+    });
+    let mut config = load_sink::<DatadogMetricsConfig>(config).unwrap();
 
     let addr = next_addr();
     // Swap out the endpoint so we can force send it

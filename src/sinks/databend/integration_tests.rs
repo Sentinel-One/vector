@@ -100,7 +100,7 @@ async fn insert_event_with_cfg(cfg: String, table: String, client: DatabendAPICl
     );
     client.query(&create_table_sql).await.unwrap();
 
-    let (config, _) = load_sink::<DatabendConfig>(&cfg).unwrap();
+    let config = load_sink::<DatabendConfig>(&cfg).unwrap();
     let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
 
     let (input_event, mut receiver) = make_event();

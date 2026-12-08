@@ -47,7 +47,8 @@ async fn start_test(
     let config = indoc! {r#"
             default_api_key = "atoken"
         "#};
-    let (mut config, cx) = load_sink::<DatadogEventsConfig>(config).unwrap();
+    let mut config = load_sink::<DatadogEventsConfig>(config).unwrap();
+    let cx = SinkContext::default();
 
     let addr = next_addr();
     // Swap out the endpoint so we can force send it
@@ -64,8 +65,7 @@ async fn start_test(
     if batch_status == BatchStatus::Delivered {
         // Built inside the compliance wrapper, after it installs the metrics recorder.
         let sink = async { config.build(SinkContext::default()).await };
-        components::build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS)
-            .await;
+        components::build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
     } else {
         let (sink, _) = config.build(cx).await.unwrap();
         components::run_and_assert_sink_error(sink, events, &COMPONENT_ERROR_TAGS).await;
@@ -111,7 +111,7 @@ async fn handles_failure() {
 
 #[tokio::test]
 async fn api_key_in_metadata() {
-    let (mut config, _) = load_sink::<DatadogEventsConfig>(indoc! {r#"
+    let mut config = load_sink::<DatadogEventsConfig>(indoc! {r#"
             default_api_key = "atoken"
         "#})
     .unwrap();

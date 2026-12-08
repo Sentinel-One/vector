@@ -30,7 +30,7 @@ pipeline_name = "test"
     // This is a minimal config that is required to run the sink
     let pipeline = "processors:\n  - date:\n      field: timestamp\n      formats:\n        - \"%Y-%m-%dT%H:%M:%S%.9fZ\"\n      ignore_missing: true\n\ntransform:\n  - fields:\n      - name\n      - namespace\n      - kind\n      - message   \n    type: string\n  - field: timestamp\n    type: time\n    index: timestamp";
 
-    let (config, _) = load_sink::<GreptimeDBLogsConfig>(&cfg).unwrap();
+    let config = load_sink::<GreptimeDBLogsConfig>(&cfg).unwrap();
     let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
 
     let client = GreptimeClient::new(greptimedb_http_endpoint.clone());
@@ -72,7 +72,7 @@ dbname = "public"
         &greptimedb_http_endpoint
     );
 
-    let (config, _) = load_sink::<GreptimeDBLogsConfig>(&cfg).unwrap();
+    let config = load_sink::<GreptimeDBLogsConfig>(&cfg).unwrap();
     let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
 
     let client = GreptimeClient::new(greptimedb_http_endpoint.clone());

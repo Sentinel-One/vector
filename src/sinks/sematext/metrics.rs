@@ -411,12 +411,13 @@ mod tests {
     async fn smoke() {
         assert_sink_compliance(&HTTP_SINK_TAGS, async {
 
-        let (mut config, cx) = load_sink::<SematextMetricsConfig>(indoc! {r#"
+        let mut config = load_sink::<SematextMetricsConfig>(indoc! {r#"
             default_namespace = "ns"
             token = "atoken"
             batch.max_events = 1
         "#})
         .unwrap();
+        let cx = SinkContext::default();
 
         let addr = next_addr();
         // Swap out the endpoint so we can force send it

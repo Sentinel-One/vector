@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn test_endpoint_field() {
-        let (config, _) = load_sink::<HumioMetricsConfig>(indoc! {r#"
+        let config = load_sink::<HumioMetricsConfig>(indoc! {r#"
             token = "atoken"
             batch.max_events = 1
             endpoint = "https://localhost:9200/"
@@ -264,7 +264,7 @@ mod tests {
         .unwrap();
 
         assert_eq!("https://localhost:9200/".to_string(), config.endpoint);
-        let (config, _) = load_sink::<HumioMetricsConfig>(indoc! {r#"
+        let config = load_sink::<HumioMetricsConfig>(indoc! {r#"
             token = "atoken"
             batch.max_events = 1
             host = "https://localhost:9200/"
@@ -276,7 +276,7 @@ mod tests {
 
     #[tokio::test]
     async fn smoke_json() {
-        let (mut config, _) = load_sink::<HumioMetricsConfig>(indoc! {r#"
+        let mut config = load_sink::<HumioMetricsConfig>(indoc! {r#"
             token = "atoken"
             batch.max_events = 1
         "#})
@@ -326,8 +326,7 @@ mod tests {
         ];
 
         let len = metrics.len();
-        build_run_and_assert_sink_compliance(sink, stream::iter(metrics), &HTTP_SINK_TAGS)
-            .await;
+        build_run_and_assert_sink_compliance(sink, stream::iter(metrics), &HTTP_SINK_TAGS).await;
 
         let output = rx.take(len).collect::<Vec<_>>().await;
         assert_eq!(
@@ -342,7 +341,7 @@ mod tests {
 
     #[tokio::test]
     async fn multi_value_tags() {
-        let (mut config, _) = load_sink::<HumioMetricsConfig>(indoc! {r#"
+        let mut config = load_sink::<HumioMetricsConfig>(indoc! {r#"
             token = "atoken"
             batch.max_events = 1
             metric_tag_values = "full"
@@ -378,8 +377,7 @@ mod tests {
         )];
 
         let len = metrics.len();
-        build_run_and_assert_sink_compliance(sink, stream::iter(metrics), &HTTP_SINK_TAGS)
-            .await;
+        build_run_and_assert_sink_compliance(sink, stream::iter(metrics), &HTTP_SINK_TAGS).await;
 
         let output = rx.take(len).collect::<Vec<_>>().await;
         assert_eq!(

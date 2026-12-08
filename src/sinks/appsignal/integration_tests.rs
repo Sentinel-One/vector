@@ -26,7 +26,8 @@ async fn start_test(events: Vec<Event>) -> (Vec<Event>, Receiver<(http::request:
         compression = "none"
     "#};
     let config = config.replace("${TEST_APPSIGNAL_PUSH_API_KEY}", &push_api_key());
-    let (mut config, cx) = load_sink::<AppsignalConfig>(config.as_str()).unwrap();
+    let mut config = load_sink::<AppsignalConfig>(config.as_str()).unwrap();
+    let cx = crate::config::SinkContext::default();
     let addr = next_addr();
     // Set the endpoint to a local server so we can fetch the sent events later
     config.endpoint = format!("http://{}", addr);
@@ -53,7 +54,8 @@ async fn logs_real_endpoint() {
         push_api_key = "${TEST_APPSIGNAL_PUSH_API_KEY}"
     "#};
     let config = config.replace("${TEST_APPSIGNAL_PUSH_API_KEY}", &push_api_key());
-    let (config, cx) = load_sink::<AppsignalConfig>(config.as_str()).unwrap();
+    let config = load_sink::<AppsignalConfig>(config.as_str()).unwrap();
+    let cx = crate::config::SinkContext::default();
 
     let (sink, _) = config.build(cx).await.unwrap();
     let (batch, receiver) = BatchNotifier::new_with_receiver();
@@ -72,7 +74,8 @@ async fn metrics_real_endpoint() {
             push_api_key = "${TEST_APPSIGNAL_PUSH_API_KEY}"
         "#};
         let config = config.replace("${TEST_APPSIGNAL_PUSH_API_KEY}", &push_api_key());
-        let (config, cx) = load_sink::<AppsignalConfig>(config.as_str()).unwrap();
+        let config = load_sink::<AppsignalConfig>(config.as_str()).unwrap();
+        let cx = crate::config::SinkContext::default();
 
         let (sink, _) = config.build(cx).await.unwrap();
         let (batch, receiver) = BatchNotifier::new_with_receiver();
@@ -236,7 +239,8 @@ async fn error_scenario_real_endpoint() {
         let config = indoc! {r#"
             push_api_key = "invalid key"
         "#};
-        let (config, cx) = load_sink::<AppsignalConfig>(config).unwrap();
+        let config = load_sink::<AppsignalConfig>(config).unwrap();
+        let cx = crate::config::SinkContext::default();
 
         let (sink, _) = config.build(cx).await.unwrap();
         let (batch, receiver) = BatchNotifier::new_with_receiver();
