@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use chrono::{DateTime, Duration, Utc};
-use futures::stream;
+use futures::{stream, Future};
 use vector_lib::encode_logfmt;
 use vector_lib::lookup::{owned_value_path, PathPrefix};
 use vector_lib::{
@@ -17,11 +17,11 @@ use crate::{
     config::{log_schema, SinkConfig},
     event::Value,
     schema,
-    sinks::{util::test::load_sink, VectorSink},
+    sinks::{util::test::load_sink, Healthcheck, VectorSink},
     template::Template,
     test_util::{
         components::{
-            run_and_assert_data_volume_sink_compliance, run_and_assert_sink_compliance,
+            build_run_and_assert_data_volume_sink_compliance, build_run_and_assert_sink_compliance,
             DATA_VOLUME_SINK_TAGS, SINK_TAGS,
         },
         generate_events_with_stream, generate_lines_with_stream, random_lines,
@@ -32,7 +32,13 @@ fn loki_address() -> String {
     std::env::var("LOKI_ADDRESS").unwrap_or_else(|_| "http://localhost:3100".into())
 }
 
-async fn build_sink(codec: &str, remove_timestamp: bool) -> (uuid::Uuid, VectorSink) {
+fn build_sink(
+    codec: &str,
+    remove_timestamp: bool,
+) -> (
+    uuid::Uuid,
+    impl Future<Output = crate::Result<(VectorSink, Healthcheck)>>,
+) {
     let stream = uuid::Uuid::new_v4();
 
     let config = format!(
@@ -47,7 +53,6 @@ async fn build_sink(codec: &str, remove_timestamp: bool) -> (uuid::Uuid, VectorS
     );
 
     let mut config = load_sink::<LokiConfig>(&config).unwrap();
-    let cx = crate::config::SinkContext::default();
 
     let test_name = config
         .labels
@@ -57,12 +62,18 @@ async fn build_sink(codec: &str, remove_timestamp: bool) -> (uuid::Uuid, VectorS
 
     *test_name = Template::try_from(stream.to_string()).unwrap();
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = async move { config.build(crate::config::SinkContext::default()).await };
 
     (stream, sink)
 }
 
-async fn build_sink_with_compression(codec: &str, compression: &str) -> (uuid::Uuid, VectorSink) {
+fn build_sink_with_compression(
+    codec: &str,
+    compression: &str,
+) -> (
+    uuid::Uuid,
+    impl Future<Output = crate::Result<(VectorSink, Healthcheck)>>,
+) {
     let stream = uuid::Uuid::new_v4();
 
     let config = format!(
@@ -80,7 +91,6 @@ async fn build_sink_with_compression(codec: &str, compression: &str) -> (uuid::U
     );
 
     let mut config = load_sink::<LokiConfig>(&config).unwrap();
-    let cx = crate::config::SinkContext::default();
 
     let test_name = config
         .labels
@@ -90,7 +100,7 @@ async fn build_sink_with_compression(codec: &str, compression: &str) -> (uuid::U
 
     *test_name = Template::try_from(stream.to_string()).unwrap();
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = async move { config.build(crate::config::SinkContext::default()).await };
 
     (stream, sink)
 }
@@ -140,11 +150,11 @@ fn namespaced_timestamp_generator(
 
 #[tokio::test]
 async fn text() {
-    let (stream, sink) = build_sink("text", false).await;
+    let (stream, sink) = build_sink("text", false);
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let (lines, events) = generate_lines_with_stream(line_generator, 10, Some(batch));
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
@@ -168,11 +178,11 @@ async fn data_volume_tags() {
         true,
     );
 
-    let (stream, sink) = build_sink("text", false).await;
+    let (stream, sink) = build_sink("text", false);
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let (lines, events) = generate_lines_with_stream(line_generator, 10, Some(batch));
-    run_and_assert_data_volume_sink_compliance(sink, events, &DATA_VOLUME_SINK_TAGS).await;
+    build_run_and_assert_data_volume_sink_compliance(sink, events, &DATA_VOLUME_SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
@@ -186,7 +196,7 @@ async fn data_volume_tags() {
 
 #[tokio::test]
 async fn namespaced_timestamp() {
-    let (stream, sink) = build_sink("json", true).await;
+    let (stream, sink) = build_sink("json", true);
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let timestamp = Utc::now() - Duration::minutes(5);
@@ -195,7 +205,7 @@ async fn namespaced_timestamp() {
         10,
         Some(batch),
     );
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
@@ -223,11 +233,11 @@ async fn namespaced_timestamp() {
 
 #[tokio::test]
 async fn text_with_none_compression() {
-    let (stream, sink) = build_sink_with_compression("text", "none").await;
+    let (stream, sink) = build_sink_with_compression("text", "none");
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let (lines, events) = generate_lines_with_stream(line_generator, 10, Some(batch));
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
@@ -241,11 +251,11 @@ async fn text_with_none_compression() {
 
 #[tokio::test]
 async fn text_with_gzip_compression() {
-    let (stream, sink) = build_sink_with_compression("text", "gzip").await;
+    let (stream, sink) = build_sink_with_compression("text", "gzip");
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let (lines, events) = generate_lines_with_stream(line_generator, 10, Some(batch));
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
@@ -259,11 +269,11 @@ async fn text_with_gzip_compression() {
 
 #[tokio::test]
 async fn json() {
-    let (stream, sink) = build_sink("json", false).await;
+    let (stream, sink) = build_sink("json", false);
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let (lines, events) = generate_events_with_stream(event_generator, 10, Some(batch));
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
@@ -279,7 +289,7 @@ async fn json() {
 // https://github.com/vectordotdev/vector/issues/7815
 #[tokio::test]
 async fn json_nested_fields() {
-    let (stream, sink) = build_sink("json", false).await;
+    let (stream, sink) = build_sink("json", false);
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let generator = |idx| {
@@ -289,7 +299,7 @@ async fn json_nested_fields() {
         event
     };
     let (lines, events) = generate_events_with_stream(generator, 10, Some(batch));
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
@@ -304,11 +314,11 @@ async fn json_nested_fields() {
 
 #[tokio::test]
 async fn logfmt() {
-    let (stream, sink) = build_sink("logfmt", false).await;
+    let (stream, sink) = build_sink("logfmt", false);
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let (lines, events) = generate_events_with_stream(event_generator, 10, Some(batch));
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
@@ -333,9 +343,8 @@ async fn many_streams() {
             tenant_id = "default"
         "#;
     let config = load_sink::<LokiConfig>(config.as_str()).unwrap();
-    let cx = crate::config::SinkContext::default();
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = async { config.build(crate::config::SinkContext::default()).await };
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let generator = move |idx| {
@@ -352,7 +361,7 @@ async fn many_streams() {
     };
     let (lines, events) = generate_events_with_stream(generator, 10, Some(batch));
 
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
@@ -394,13 +403,12 @@ async fn interpolate_stream_key() {
             tenant_id = "default"
         "#;
     let mut config = load_sink::<LokiConfig>(config.as_str()).unwrap();
-    let cx = crate::config::SinkContext::default();
     config.labels.insert(
         Template::try_from("{{ stream_key }}").unwrap(),
         Template::try_from(stream.to_string()).unwrap(),
     );
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = async { config.build(crate::config::SinkContext::default()).await };
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let generator = |idx| {
@@ -412,7 +420,7 @@ async fn interpolate_stream_key() {
     };
     let (lines, events) = generate_events_with_stream(generator, 10, Some(batch));
 
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
@@ -442,7 +450,6 @@ async fn many_tenants() {
             tenant_id = "{{ tenant_id }}"
         "#;
     let mut config = load_sink::<LokiConfig>(config.as_str()).unwrap();
-    let cx = crate::config::SinkContext::default();
 
     let test_name = config
         .labels
@@ -452,7 +459,7 @@ async fn many_tenants() {
 
     *test_name = Template::try_from(stream.to_string()).unwrap();
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = async { config.build(crate::config::SinkContext::default()).await };
 
     let lines = random_lines(100).take(10).collect::<Vec<_>>();
 
@@ -468,7 +475,7 @@ async fn many_tenants() {
         log.insert("tenant_id", if i % 2 == 0 { "tenant1" } else { "tenant2" });
     }
 
-    run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
 
@@ -634,7 +641,6 @@ async fn test_out_of_order_events(
             tenant_id = "default"
         "#;
     let mut config = load_sink::<LokiConfig>(config.as_str()).unwrap();
-    let cx = crate::config::SinkContext::default();
     config.out_of_order_action = action;
     config.labels.insert(
         Template::try_from("test_name").unwrap(),
@@ -643,8 +649,8 @@ async fn test_out_of_order_events(
     config.batch.max_events = Some(batch_size);
     config.batch.max_bytes = Some(4_000_000);
 
-    let (sink, _) = config.build(cx).await.unwrap();
-    run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
+    let sink = async { config.build(crate::config::SinkContext::default()).await };
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;
 
