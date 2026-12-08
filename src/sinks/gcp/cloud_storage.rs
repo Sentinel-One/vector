@@ -543,14 +543,14 @@ mod tests {
 
         let config =
             default_config(stack_encoding_config(JsonSerializerConfig::default().into()));
-        let sink_future = async {
+        let sink = async {
             config
                 .build_sink(client, mock_endpoint, GcpAuthenticator::None, SinkContext::default())
-                .expect("failed to build sink")
+                .map(|sink| (sink, futures::FutureExt::boxed(futures::future::ok(()))))
         };
 
         let event = Event::Log(LogEvent::from("simple message"));
-        build_run_and_assert_sink_compliance(sink_future, stream::once(ready(event)), &SINK_TAGS)
+        build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &SINK_TAGS)
             .await;
     }
 

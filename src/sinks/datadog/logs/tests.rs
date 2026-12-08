@@ -90,7 +90,7 @@ async fn start_test_detail(
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+    let sink = async { config.build(SinkContext::default()).await };
 
     let (rx, _trigger, server) = test_server(addr, api_status);
     tokio::spawn(server);
@@ -100,14 +100,14 @@ async fn start_test_detail(
 
     match test_type {
         TestType::Happy => {
-            build_run_and_assert_sink_compliance(sink_future, events, &SINK_TAGS).await
+            build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await
         }
         TestType::Error => {
-            run_and_assert_sink_error(sink_future.await, events, &COMPONENT_ERROR_TAGS).await
+            run_and_assert_sink_error(sink.await.unwrap().0, events, &COMPONENT_ERROR_TAGS).await
         }
         TestType::Telemetry => {
             build_run_and_assert_data_volume_sink_compliance(
-                sink_future,
+                sink,
                 events,
                 &DATA_VOLUME_SINK_TAGS,
             )
@@ -512,12 +512,12 @@ async fn global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink_future = async move {
+    let sink = async move {
         let cx = SinkContext {
             extra_context,
             ..SinkContext::default()
         };
-        config.build(cx).await.unwrap().0
+        config.build(cx).await
     };
 
     let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
@@ -526,7 +526,7 @@ async fn global_options() {
     let (batch, receiver) = BatchNotifier::new_with_receiver();
     let (_expected, events) = random_lines_with_stream(100, 10, Some(batch));
 
-    build_run_and_assert_sink_compliance(sink_future, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     assert_eq!(receiver.await, BatchStatus::Delivered);
 
@@ -565,12 +565,12 @@ async fn override_global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink_future = async move {
+    let sink = async move {
         let cx = SinkContext {
             extra_context,
             ..SinkContext::default()
         };
-        config.build(cx).await.unwrap().0
+        config.build(cx).await
     };
 
     let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
@@ -579,7 +579,7 @@ async fn override_global_options() {
     let (batch, receiver) = BatchNotifier::new_with_receiver();
     let (_expected, events) = random_lines_with_stream(100, 10, Some(batch));
 
-    build_run_and_assert_sink_compliance(sink_future, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     assert_eq!(receiver.await, BatchStatus::Delivered);
 

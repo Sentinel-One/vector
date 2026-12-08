@@ -215,10 +215,10 @@ mod tests {
         config.endpoint = mock_endpoint.into();
         config.tls = Some(TlsEnableableConfig::default());
 
-        let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+        let sink = async { config.build(SinkContext::default()).await };
 
         let event = Event::Log(LogEvent::from("simple message"));
-        build_run_and_assert_sink_compliance(sink_future, stream::once(ready(event)), &SINK_TAGS)
+        build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &SINK_TAGS)
             .await;
     }
 

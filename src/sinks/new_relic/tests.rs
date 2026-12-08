@@ -27,7 +27,10 @@ fn generate_config() {
 
 /// The sink is built by the returned future, which the compliance wrapper polls after it has set up
 /// the metrics recorder.
-async fn sink() -> (impl Future<Output = VectorSink>, Event) {
+async fn sink() -> (
+    impl Future<Output = crate::Result<(VectorSink, Healthcheck)>>,
+    Event,
+) {
     let mock_endpoint = spawn_blackhole_http_server(always_200_response).await;
 
     let config = NewRelicConfig::generate_config().to_string();
@@ -35,17 +38,17 @@ async fn sink() -> (impl Future<Output = VectorSink>, Event) {
         .expect("config should be valid");
     config.override_uri = Some(mock_endpoint);
 
-    let sink_future = async move { config.build(SinkContext::default()).await.unwrap().0 };
+    let sink = async move { config.build(SinkContext::default()).await };
 
     let event = Event::Log(LogEvent::from("simple message"));
 
-    (sink_future, event)
+    (sink, event)
 }
 
 #[tokio::test]
 async fn component_spec_compliance() {
-    let (sink_future, event) = sink().await;
-    build_run_and_assert_sink_compliance(sink_future, stream::once(ready(event)), &SINK_TAGS).await;
+    let (sink, event) = sink().await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &SINK_TAGS).await;
 }
 
 #[tokio::test]
@@ -62,9 +65,9 @@ async fn component_spec_compliance_data_volume() {
         true,
     );
 
-    let (sink_future, event) = sink().await;
+    let (sink, event) = sink().await;
     build_run_and_assert_data_volume_sink_compliance(
-        sink_future,
+        sink,
         stream::once(ready(event)),
         &DATA_VOLUME_SINK_TAGS,
     )

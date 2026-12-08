@@ -287,7 +287,7 @@ mod tests {
         // to our local server
         config.endpoint = format!("http://{}", addr);
 
-        let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+        let sink = async { config.build(SinkContext::default()).await };
 
         let (rx, _trigger, server) = build_test_server(addr);
         tokio::spawn(server);
@@ -326,7 +326,7 @@ mod tests {
         ];
 
         let len = metrics.len();
-        build_run_and_assert_sink_compliance(sink_future, stream::iter(metrics), &HTTP_SINK_TAGS)
+        build_run_and_assert_sink_compliance(sink, stream::iter(metrics), &HTTP_SINK_TAGS)
             .await;
 
         let output = rx.take(len).collect::<Vec<_>>().await;
@@ -354,7 +354,7 @@ mod tests {
         // to our local server
         config.endpoint = format!("http://{}", addr);
 
-        let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+        let sink = async { config.build(SinkContext::default()).await };
 
         let (rx, _trigger, server) = build_test_server(addr);
         tokio::spawn(server);
@@ -378,7 +378,7 @@ mod tests {
         )];
 
         let len = metrics.len();
-        build_run_and_assert_sink_compliance(sink_future, stream::iter(metrics), &HTTP_SINK_TAGS)
+        build_run_and_assert_sink_compliance(sink, stream::iter(metrics), &HTTP_SINK_TAGS)
             .await;
 
         let output = rx.take(len).collect::<Vec<_>>().await;

@@ -505,14 +505,14 @@ mod test {
             }),
             acknowledgements: Default::default(),
         };
-        let sink_future = async move { config.build(SinkContext::default()).await.unwrap().0 };
+        let sink = async move { config.build(SinkContext::default()).await };
         let (mut sender, receiver) = mpsc::channel::<Option<EventArray>>(0);
         let jh1 = tokio::spawn(async move {
             let stream = receiver
                 .take_while(|event| ready(event.is_some()))
                 .map(|event| event.unwrap())
                 .boxed();
-            build_run_and_assert_sink_compliance(sink_future, stream, &SINK_TAGS).await
+            build_run_and_assert_sink_compliance(sink, stream, &SINK_TAGS).await
         });
 
         let msg_counter = Arc::new(AtomicUsize::new(0));
@@ -624,11 +624,11 @@ mod test {
             acknowledgements: Default::default(),
         };
 
-        let sink_future = async move { config.build(SinkContext::default()).await.unwrap().0 };
+        let sink = async move { config.build(SinkContext::default()).await };
 
         let (_, events) = random_lines_with_stream(1000, 10000, None);
         let sink_handle = tokio::spawn(build_run_and_assert_sink_compliance(
-            sink_future,
+            sink,
             events,
             &SINK_TAGS,
         ));

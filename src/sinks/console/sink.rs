@@ -66,7 +66,7 @@ where
 
 #[cfg(test)]
 mod test {
-    use futures::future::ready;
+    use futures::{future::ready, FutureExt};
     use futures_util::stream;
     use vector_lib::codecs::{JsonSerializerConfig, NewlineDelimitedEncoder};
     use vector_lib::sink::VectorSink;
@@ -87,12 +87,13 @@ mod test {
         );
 
         let sink = async {
-            VectorSink::from_event_streamsink(WriterSink {
+            let sink = VectorSink::from_event_streamsink(WriterSink {
                 output: Vec::new(),
                 transformer: Default::default(),
                 encoder,
                 bytes_sent: crate::config::SinkContext::default().bytes_sent,
-            })
+            });
+            Ok((sink, futures::future::ok(()).boxed()))
         };
 
         build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &SINK_TAGS)

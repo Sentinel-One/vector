@@ -370,7 +370,7 @@ mod tests {
 
         let (lines, events) = random_lines_with_stream(10, 100, None);
         build_run_and_assert_sink_compliance(
-            async move { config.build(SinkContext::default()).await.unwrap().0 },
+            async { config.build(SinkContext::default()).await },
             events,
             &SINK_TAGS,
         )

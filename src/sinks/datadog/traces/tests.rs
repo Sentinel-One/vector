@@ -332,12 +332,12 @@ async fn global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink_future = async move {
+    let sink = async move {
         let cx = SinkContext {
             extra_context,
             ..SinkContext::default()
         };
-        config.build(cx).await.unwrap().0
+        config.build(cx).await
     };
 
     let (rx, _trigger, server) = build_test_server_status(addr, StatusCode::OK);
@@ -346,7 +346,7 @@ async fn global_options() {
     let t = simple_trace_event("a_resource".to_string());
     let events = stream::iter(vec![Event::Trace(t)]);
 
-    build_run_and_assert_sink_compliance(sink_future, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     let keys = rx
         .take(1)
@@ -383,12 +383,12 @@ async fn override_global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink_future = async move {
+    let sink = async move {
         let cx = SinkContext {
             extra_context,
             ..SinkContext::default()
         };
-        config.build(cx).await.unwrap().0
+        config.build(cx).await
     };
 
     let (rx, _trigger, server) = build_test_server_status(addr, StatusCode::OK);
@@ -397,7 +397,7 @@ async fn override_global_options() {
     let t = simple_trace_event("a_resource".to_string());
     let events = stream::iter(vec![Event::Trace(t)]);
 
-    build_run_and_assert_sink_compliance(sink_future, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     let keys = rx
         .take(1)

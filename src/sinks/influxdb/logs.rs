@@ -799,9 +799,9 @@ mod tests {
 
         if batch_status == BatchStatus::Delivered {
             // Built inside the compliance wrapper, after it installs the metrics recorder.
-            let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+            let sink = async { config.build(SinkContext::default()).await };
             build_run_and_assert_sink_compliance(
-                sink_future,
+                sink,
                 stream::iter(events),
                 &HTTP_SINK_TAGS,
             )

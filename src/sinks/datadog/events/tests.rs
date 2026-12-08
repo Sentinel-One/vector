@@ -63,8 +63,8 @@ async fn start_test(
 
     if batch_status == BatchStatus::Delivered {
         // Built inside the compliance wrapper, after it installs the metrics recorder.
-        let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
-        components::build_run_and_assert_sink_compliance(sink_future, events, &HTTP_SINK_TAGS)
+        let sink = async { config.build(SinkContext::default()).await };
+        components::build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS)
             .await;
     } else {
         let (sink, _) = config.build(cx).await.unwrap();
@@ -122,7 +122,7 @@ async fn api_key_in_metadata() {
     let endpoint = format!("http://{}", addr);
     config.dd_common.endpoint = Some(endpoint.clone());
 
-    let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+    let sink = async { config.build(SinkContext::default()).await };
 
     let (rx, _trigger, server) = build_test_server_status(addr, StatusCode::OK);
     tokio::spawn(server);
@@ -137,7 +137,7 @@ async fn api_key_in_metadata() {
         events
     });
 
-    components::build_run_and_assert_sink_compliance(sink_future, events, &HTTP_SINK_TAGS).await;
+    components::build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
     let output = rx.take(expected.len()).collect::<Vec<_>>().await;
 
     for (i, val) in output.iter().enumerate() {

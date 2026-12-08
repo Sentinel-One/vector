@@ -36,16 +36,14 @@ async fn component_spec_compliance() {
         ..Default::default()
     };
 
-    let sink_future = async {
+    let sink = async {
         config
             .build_inner(SinkContext::default(), mock_endpoint.into())
             .await
-            .unwrap()
-            .0
     };
 
     let event = Event::Log(LogEvent::from("simple message"));
-    build_run_and_assert_sink_compliance(sink_future, stream::once(ready(event)), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &SINK_TAGS).await;
 }
 
 #[tokio::test]
@@ -191,15 +189,13 @@ async fn correct_request() {
     })
     .await;
 
-    let sink_future = async {
+    let sink = async {
         config
             .build_inner(SinkContext::default(), mock_endpoint.into())
             .await
-            .unwrap()
-            .0
     };
 
-    build_run_and_assert_sink_compliance(sink_future, stream::iter(vec![log1, log2]), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(vec![log1, log2]), &SINK_TAGS).await;
 
     let request = timeout(Duration::from_millis(500), rx.recv())
         .await

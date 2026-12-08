@@ -18,7 +18,7 @@ use crate::{
     config::{SourceConfig, SourceContext},
     event::{Event, EventArray, Metric, MetricValue},
     metrics::Controller,
-    sinks::VectorSink,
+    sinks::{Healthcheck, VectorSink},
     SourceSender,
 };
 
@@ -492,15 +492,15 @@ where
 
 /// Builds the sink inside the compliance wrapper, after it resets the metrics registry, so handles
 /// registered at build time (`SinkContext::bytes_sent`) are not wiped. Pass an unstarted `async`
-/// block, not an already built sink.
+/// block that creates the `SinkContext` and returns the result of `build`, not an already built sink.
 pub async fn build_run_and_assert_sink_compliance<B, S, I>(build: B, events: S, tags: &[&str])
 where
-    B: Future<Output = VectorSink>,
+    B: Future<Output = crate::Result<(VectorSink, Healthcheck)>>,
     S: Stream<Item = I> + Send,
     I: Into<EventArray>,
 {
     assert_sink_compliance(tags, async move {
-        let sink = build.await;
+        let (sink, _healthcheck) = build.await.unwrap();
         let events = events.map(Into::into);
         sink.run(events).await.expect("Running sink failed")
     })
@@ -513,12 +513,12 @@ pub async fn build_run_and_assert_data_volume_sink_compliance<B, S, I>(
     events: S,
     tags: &[&str],
 ) where
-    B: Future<Output = VectorSink>,
+    B: Future<Output = crate::Result<(VectorSink, Healthcheck)>>,
     S: Stream<Item = I> + Send,
     I: Into<EventArray>,
 {
     assert_data_volume_sink_compliance(tags, async move {
-        let sink = build.await;
+        let (sink, _healthcheck) = build.await.unwrap();
         let events = events.map(Into::into);
         sink.run(events).await.expect("Running sink failed")
     })

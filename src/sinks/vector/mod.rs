@@ -144,7 +144,7 @@ mod tests {
         let config = format!(r#"address = "http://{}/""#, in_addr);
         let config: VectorConfig = toml::from_str(&config).unwrap();
 
-        let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+        let sink = async { config.build(SinkContext::default()).await };
         let (rx, trigger, server) = build_test_server_generic(in_addr, move || {
             hyper::Response::builder()
                 .header("grpc-status", "0") // OK
@@ -160,12 +160,12 @@ mod tests {
 
         match test_type {
             TestType::Normal => {
-                build_run_and_assert_sink_compliance(sink_future, events, &HTTP_SINK_TAGS).await
+                build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await
             }
 
             TestType::DataVolume => {
                 build_run_and_assert_data_volume_sink_compliance(
-                    sink_future,
+                    sink,
                     events,
                     &DATA_VOLUME_SINK_TAGS,
                 )

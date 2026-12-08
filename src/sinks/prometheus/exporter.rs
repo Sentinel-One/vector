@@ -918,7 +918,7 @@ mod tests {
 
         let (_, delayed_event) = create_metric_gauge(Some("delayed".to_string()), 123.4);
         let sink_handle = tokio::spawn(build_run_and_assert_sink_compliance(
-            async move { config.build(SinkContext::default()).await.unwrap().0 },
+            async move { config.build(SinkContext::default()).await },
             stream::iter(events).chain(stream::once(async move {
                 // Wait a bit to have time to scrape metrics
                 time::sleep(time::Duration::from_millis(500)).await;
@@ -1004,7 +1004,7 @@ mod tests {
 
         let (_, delayed_event) = create_metric_gauge(Some("delayed".to_string()), 123.4);
         let sink_handle = tokio::spawn(build_run_and_assert_sink_compliance(
-            async move { config.build(SinkContext::default()).await.unwrap().0 },
+            async move { config.build(SinkContext::default()).await },
             stream::iter(events).chain(stream::once(async move {
                 // Wait a bit to have time to scrape metrics
                 time::sleep(time::Duration::from_millis(500)).await;
@@ -1547,7 +1547,7 @@ mod integration_tests {
         let (_, delayed_event) = tests::create_metric_gauge(Some("delayed".to_string()), 123.4);
 
         build_run_and_assert_sink_compliance(
-            async move { config.build(SinkContext::default()).await.unwrap().0 },
+            async move { config.build(SinkContext::default()).await },
             stream::once(ready(event)).chain(stream::once(async move {
                 // Wait a bit for the prometheus server to scrape the metrics
                 time::sleep(time::Duration::from_secs(2)).await;

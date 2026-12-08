@@ -175,7 +175,7 @@ impl<E> UdpSink<E>
 where
     E: Encoder<Event, Error = vector_lib::codecs::encoding::Error> + Clone + Send + Sync,
 {
-    fn new(
+    const fn new(
         connector: UdpConnector,
         transformer: Transformer,
         encoder: E,

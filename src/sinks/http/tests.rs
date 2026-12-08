@@ -551,14 +551,14 @@ async fn run_sink(extra_config: &str, assert_parts: impl Fn(http::request::Parts
 
     let (in_addr, config) = sink_config(extra_config);
     // Built inside the compliance wrapper, after it installs the metrics recorder.
-    let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+    let sink = async { config.build(SinkContext::default()).await };
 
     let (rx, trigger, server) = build_test_server(in_addr);
     tokio::spawn(server);
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let (input_lines, events) = random_lines_with_stream(100, num_lines, Some(batch));
-    components::build_run_and_assert_sink_compliance(sink_future, events, &HTTP_SINK_TAGS).await;
+    components::build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
     drop(trigger);
 
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));

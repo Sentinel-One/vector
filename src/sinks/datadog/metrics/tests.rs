@@ -35,12 +35,12 @@ async fn global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink_future = async move {
+    let sink = async move {
         let cx = SinkContext {
             extra_context,
             ..SinkContext::default()
         };
-        config.build(cx).await.unwrap().0
+        config.build(cx).await
     };
 
     let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
@@ -49,7 +49,7 @@ async fn global_options() {
     let (batch, receiver) = BatchNotifier::new_with_receiver();
     let (_expected, events) = random_metrics_with_stream(10, Some(batch), None);
 
-    build_run_and_assert_sink_compliance(sink_future, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     assert_eq!(receiver.await, BatchStatus::Delivered);
 
@@ -87,12 +87,12 @@ async fn override_global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink_future = async move {
+    let sink = async move {
         let cx = SinkContext {
             extra_context,
             ..SinkContext::default()
         };
-        config.build(cx).await.unwrap().0
+        config.build(cx).await
     };
 
     let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
@@ -101,7 +101,7 @@ async fn override_global_options() {
     let (batch, receiver) = BatchNotifier::new_with_receiver();
     let (_expected, events) = random_metrics_with_stream(10, Some(batch), None);
 
-    build_run_and_assert_sink_compliance(sink_future, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     assert_eq!(receiver.await, BatchStatus::Delivered);
 

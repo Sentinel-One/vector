@@ -34,14 +34,14 @@ async fn component_spec_compliance() {
     config.auth.api_key = Some("fake".to_string().into());
     config.endpoint = mock_endpoint.to_string();
 
-    let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+    let sink = async { config.build(SinkContext::default()).await };
 
     let event = Event::Metric(Metric::new(
         "gauge-test",
         MetricKind::Absolute,
         MetricValue::Gauge { value: 1_f64 },
     ));
-    build_run_and_assert_sink_compliance(sink_future, stream::once(ready(event)), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &SINK_TAGS).await;
 }
 
 #[tokio::test]
@@ -59,7 +59,7 @@ async fn sends_metric() {
     let (rx, trigger, server) = build_test_server(in_addr);
     tokio::spawn(server);
 
-    let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+    let sink = async { config.build(SinkContext::default()).await };
     let timestamp = Utc::now();
 
     let event = Event::Metric(
@@ -70,7 +70,7 @@ async fn sends_metric() {
         )
         .with_timestamp(Some(timestamp)),
     );
-    build_run_and_assert_sink_compliance(sink_future, stream::once(ready(event)), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &SINK_TAGS).await;
 
     drop(trigger);
 
@@ -119,7 +119,7 @@ async fn sends_multiple_metrics() {
     let (rx, trigger, server) = build_test_server(in_addr);
     tokio::spawn(server);
 
-    let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+    let sink = async { config.build(SinkContext::default()).await };
 
     let timestamp1 = Utc::now();
     let timestamp2 = Utc::now();
@@ -142,7 +142,7 @@ async fn sends_multiple_metrics() {
             .with_timestamp(Some(timestamp2)),
         ),
     ];
-    build_run_and_assert_sink_compliance(sink_future, stream::iter(event), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(event), &SINK_TAGS).await;
 
     drop(trigger);
 
@@ -205,7 +205,7 @@ async fn does_not_aggregate_metrics() {
     let (rx, trigger, server) = build_test_server(in_addr);
     tokio::spawn(server);
 
-    let sink_future = async { config.build(SinkContext::default()).await.unwrap().0 };
+    let sink = async { config.build(SinkContext::default()).await };
 
     let timestamp1 = Utc::now();
     let timestamp2 = Utc::now();
@@ -228,7 +228,7 @@ async fn does_not_aggregate_metrics() {
             .with_timestamp(Some(timestamp2)),
         ),
     ];
-    build_run_and_assert_sink_compliance(sink_future, stream::iter(event), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(event), &SINK_TAGS).await;
 
     drop(trigger);
 
