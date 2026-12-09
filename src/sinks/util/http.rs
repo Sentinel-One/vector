@@ -893,7 +893,7 @@ mod test {
         });
         tokio::spawn(async move {
             if let Err(error) = Server::bind(&addr).serve(new_service).await {
-                eprintln!("Server error: {}", error);
+                eprintln!("Server error: {error}");
             }
         });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
