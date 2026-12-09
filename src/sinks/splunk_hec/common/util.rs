@@ -564,12 +564,14 @@ mod integration_tests {
     use vector_lib::config::proxy::ProxyConfig;
     use warp::Filter;
 
-    use super::{build_healthcheck, create_client, integration_test_helpers::{get_token, splunk_hec_address}, resolve_path};
+    use super::{
+        build_healthcheck, create_client,
+        integration_test_helpers::{get_token, splunk_hec_address},
+    };
     use crate::{
         assert_downcast_matches, sinks::splunk_hec::common::HealthcheckError,
         test_util::retry_until,
     };
-    use crate::sinks::splunk_hec::common::EndpointTarget;
 
     #[tokio::test]
     async fn splunk_healthcheck_ok() {

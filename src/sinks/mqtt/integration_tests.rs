@@ -2,8 +2,9 @@ use crate::config::{SinkConfig, SinkContext};
 use crate::sinks::mqtt::config::MqttQoS;
 use crate::sinks::mqtt::MqttSinkConfig;
 use crate::template::Template;
-use crate::test_util::components::{run_and_assert_sink_compliance, SINK_TAGS};
+use crate::test_util::components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS};
 use crate::test_util::{random_lines_with_stream, trace_init};
+use futures::FutureExt;
 use rumqttc::{AsyncClient, Event, Incoming, MqttOptions, QoS};
 use std::time::Duration;
 
@@ -33,8 +34,10 @@ async fn mqtt_happy() {
         ..Default::default()
     };
 
-    let cx = SinkContext::default();
-    let (sink, healthcheck) = cnf.build(cx).await.expect("Cannot build the sink");
+    let (_, healthcheck) = cnf
+        .build(SinkContext::default())
+        .await
+        .expect("Cannot build the sink");
     healthcheck.await.expect("Health check failed");
 
     // prepare consumer
@@ -88,7 +91,8 @@ async fn mqtt_happy() {
     });
 
     ready_rx.await.expect("Cannot receive readiness signal.");
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    let sink = sink_context().then(|cx| cnf.build(cx));
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     let mut messages = Vec::new();
 

@@ -8,11 +8,12 @@ use crate::{
     },
     sinks::prelude::*,
     test_util::{
-        components::{run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         random_lines_with_stream, random_string, trace_init,
     },
     tls::TlsEnableableConfig,
 };
+use futures::FutureExt;
 
 async fn publish_and_check(conf: NatsSinkConfig) -> Result<(), NatsError> {
     // Publish `N` messages to NATS.
@@ -20,9 +21,12 @@ async fn publish_and_check(conf: NatsSinkConfig) -> Result<(), NatsError> {
     // Verify with a separate subscriber that the messages were
     // successfully published.
 
-    // Create Sink
-    let sink = NatsSink::new(conf.clone(), crate::config::SinkContext::default().bytes_sent).await?;
-    let sink = VectorSink::from_event_streamsink(sink);
+    // Connect once, so a connection error is returned to the caller.
+    NatsSink::new(
+        conf.clone(),
+        crate::config::SinkContext::default().bytes_sent,
+    )
+    .await?;
 
     // Establish the consumer subscription.
     let subject = conf.subject.clone();
@@ -44,7 +48,8 @@ async fn publish_and_check(conf: NatsSinkConfig) -> Result<(), NatsError> {
     let num_events = 10;
     let (input, events) = random_lines_with_stream(100, num_events, None);
 
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    let sink = sink_context().then(|cx| conf.build(cx));
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     // Unsubscribe from the channel.
     tokio::time::sleep(Duration::from_secs(3)).await;

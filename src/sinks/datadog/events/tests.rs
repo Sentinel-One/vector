@@ -4,7 +4,7 @@ use bytes::Bytes;
 use futures::{
     channel::mpsc::{Receiver, TryRecvError},
     stream::Stream,
-    StreamExt,
+    FutureExt, StreamExt,
 };
 use hyper::StatusCode;
 use indoc::indoc;
@@ -17,7 +17,7 @@ use crate::{
     event::EventArray,
     sinks::util::test::{build_test_server_status, load_sink},
     test_util::{
-        components::{self, COMPONENT_ERROR_TAGS, HTTP_SINK_TAGS},
+        components::{self, sink_context, COMPONENT_ERROR_TAGS, HTTP_SINK_TAGS},
         next_addr, random_lines_with_stream,
     },
 };
@@ -64,7 +64,7 @@ async fn start_test(
 
     if batch_status == BatchStatus::Delivered {
         // Built inside the compliance wrapper, after it installs the metrics recorder.
-        let sink = async { config.build(SinkContext::default()).await };
+        let sink = sink_context().then(|cx| config.build(cx));
         components::build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
     } else {
         let (sink, _) = config.build(cx).await.unwrap();
@@ -122,7 +122,7 @@ async fn api_key_in_metadata() {
     let endpoint = format!("http://{}", addr);
     config.dd_common.endpoint = Some(endpoint.clone());
 
-    let sink = async { config.build(SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (rx, _trigger, server) = build_test_server_status(addr, StatusCode::OK);
     tokio::spawn(server);

@@ -188,13 +188,13 @@ mod tests {
     use std::convert::TryFrom;
 
     use bytes::BytesMut;
-    use futures::{future::ready, stream};
+    use futures::{future::ready, stream, FutureExt};
     use tokio_util::codec::Encoder as _;
     use vector_lib::codecs::JsonSerializerConfig;
     use vector_lib::event::{Event, LogEvent};
 
     use crate::test_util::{
-        components::{build_run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         http::{always_200_response, spawn_blackhole_http_server},
     };
 
@@ -215,11 +215,10 @@ mod tests {
         config.endpoint = mock_endpoint.into();
         config.tls = Some(TlsEnableableConfig::default());
 
-        let sink = async { config.build(SinkContext::default()).await };
+        let sink = sink_context().then(|cx| config.build(cx));
 
         let event = Event::Log(LogEvent::from("simple message"));
-        build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &SINK_TAGS)
-            .await;
+        build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &SINK_TAGS).await;
     }
 
     #[test]

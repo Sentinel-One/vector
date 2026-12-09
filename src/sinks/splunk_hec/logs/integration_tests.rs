@@ -1,7 +1,7 @@
 use std::{convert::TryFrom, iter, num::NonZeroU8};
 
 use chrono::{TimeZone, Timelike, Utc};
-use futures::{future::ready, stream};
+use futures::{future::ready, stream, FutureExt};
 use serde_json::Value as JsonValue;
 use tokio::time::{sleep, Duration};
 use vector_lib::codecs::{JsonSerializerConfig, TextSerializerConfig};
@@ -26,19 +26,20 @@ use crate::{
             },
             logs::config::HecLogsSinkConfig,
         },
-        util::{BatchConfig, Compression, TowerRequestConfig},
+        util::{http::RequestConfig, BatchConfig, Compression},
     },
     template::Template,
     test_util::{
         components::{
-            run_and_assert_data_volume_sink_compliance, run_and_assert_sink_compliance,
-            DATA_VOLUME_SINK_TAGS, HTTP_SINK_TAGS,
+            build_run_and_assert_sink_compliance, run_and_assert_data_volume_sink_compliance,
+            sink_context, DATA_VOLUME_SINK_TAGS, HTTP_SINK_TAGS,
         },
         random_lines_with_stream, random_string,
     },
 };
 
-use crate::sinks::splunk_hec::logs::config::{ TimestampConfiguration, TimestampFormat};
+use crate::sinks::splunk_hec::logs::config::TimestampConfiguration;
+use vector_lib::config::TimestampFormat;
 
 const USERNAME: &str = "admin";
 const PASSWORD: &str = "password";
@@ -119,6 +120,7 @@ async fn config(
 
     HecLogsSinkConfig {
         default_token: get_token().await.into(),
+        ignore_stored_token: false,
         endpoint: splunk_hec_address(),
         host_key: Some(OptionalTargetPath::event("host")),
         indexed_fields,
@@ -128,7 +130,7 @@ async fn config(
         encoding,
         compression: Compression::None,
         batch,
-        request: TowerRequestConfig::default(),
+        request: RequestConfig::default(),
         tls: None,
         acknowledgements: Default::default(),
         auto_extract_timestamp: None,
@@ -155,16 +157,14 @@ fn enable_telemetry() {
 
 #[tokio::test]
 async fn splunk_insert_message() {
-    let cx = SinkContext::default();
-
     let config = config(TextSerializerConfig::default().into(), vec![]).await;
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let message = random_string(100);
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let event = LogEvent::from(message.clone()).with_batch_notifier(&batch);
     drop(batch);
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     let entry = find_entry(message.as_str()).await;
@@ -202,20 +202,18 @@ async fn splunk_insert_message_data_volume() {
 
 #[tokio::test]
 async fn splunk_insert_raw_message() {
-    let cx = SinkContext::default();
-
     let config = HecLogsSinkConfig {
         endpoint_target: EndpointTarget::Raw,
         source: Some(Template::try_from("zork").unwrap()),
         ..config(TextSerializerConfig::default().into(), vec![]).await
     };
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let message = random_string(100);
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let event = LogEvent::from(message.clone()).with_batch_notifier(&batch);
     drop(batch);
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     let entry = find_entry(message.as_str()).await;
@@ -275,16 +273,14 @@ async fn splunk_insert_broken_token() {
 
 #[tokio::test]
 async fn splunk_insert_source() {
-    let cx = SinkContext::default();
-
     let mut config = config(TextSerializerConfig::default().into(), vec![]).await;
     config.source = Template::try_from("/var/log/syslog".to_string()).ok();
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let message = random_string(100);
     let event = Event::Log(LogEvent::from(message.clone()));
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
 
     let entry = find_entry(message.as_str()).await;
 
@@ -293,15 +289,13 @@ async fn splunk_insert_source() {
 
 #[tokio::test]
 async fn splunk_insert_index() {
-    let cx = SinkContext::default();
-
     let mut config = config(TextSerializerConfig::default().into(), vec![]).await;
     config.index = Template::try_from("custom_index".to_string()).ok();
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let message = random_string(100);
     let event = LogEvent::from(message.clone());
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
 
     let entry = find_entry(message.as_str()).await;
 
@@ -310,18 +304,16 @@ async fn splunk_insert_index() {
 
 #[tokio::test]
 async fn splunk_index_is_interpolated() {
-    let cx = SinkContext::default();
-
     let indexed_fields = vec!["asdf".into()];
     let mut config = config(JsonSerializerConfig::default().into(), indexed_fields).await;
     config.index = Template::try_from("{{ index_name }}".to_string()).ok();
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let message = random_string(100);
     let mut event = LogEvent::from(message.clone());
     event.insert("index_name", "custom_index");
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
 
     let entry = find_entry(message.as_str()).await;
 
@@ -331,29 +323,25 @@ async fn splunk_index_is_interpolated() {
 
 #[tokio::test]
 async fn splunk_insert_many() {
-    let cx = SinkContext::default();
-
     let config = config(TextSerializerConfig::default().into(), vec![]).await;
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (messages, events) = random_lines_with_stream(100, 10, None);
-    run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
 
     assert!(find_entries(messages.as_slice()).await);
 }
 
 #[tokio::test]
 async fn splunk_custom_fields() {
-    let cx = SinkContext::default();
-
     let indexed_fields = vec!["asdf".into()];
     let config = config(JsonSerializerConfig::default().into(), indexed_fields).await;
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let message = random_string(100);
     let mut event = LogEvent::from(message.clone());
     event.insert("asdf", "hello");
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
 
     let entry = find_entry(message.as_str()).await;
 
@@ -364,17 +352,15 @@ async fn splunk_custom_fields() {
 
 #[tokio::test]
 async fn splunk_hostname() {
-    let cx = SinkContext::default();
-
     let indexed_fields = vec!["asdf".into()];
     let config = config(JsonSerializerConfig::default().into(), indexed_fields).await;
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let message = random_string(100);
     let mut event = LogEvent::from(message.clone());
     event.insert("asdf", "hello");
     event.insert("host", "example.com:1234");
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
 
     let entry = find_entry(message.as_str()).await;
 
@@ -387,18 +373,16 @@ async fn splunk_hostname() {
 
 #[tokio::test]
 async fn splunk_sourcetype() {
-    let cx = SinkContext::default();
-
     let indexed_fields = vec!["asdf".into()];
     let mut config = config(JsonSerializerConfig::default().into(), indexed_fields).await;
     config.sourcetype = Template::try_from("_json".to_string()).ok();
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let message = random_string(100);
     let mut event = LogEvent::from(message.clone());
     event.insert("asdf", "hello");
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
 
     let entry = find_entry(message.as_str()).await;
 
@@ -411,21 +395,19 @@ async fn splunk_sourcetype() {
 
 #[tokio::test]
 async fn splunk_configure_hostname() {
-    let cx = SinkContext::default();
-
     let config = HecLogsSinkConfig {
         host_key: Some(OptionalTargetPath::event("roast")),
         ..config(JsonSerializerConfig::default().into(), vec!["asdf".into()]).await
     };
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let message = random_string(100);
     let mut event = LogEvent::from(message.clone());
     event.insert("asdf", "hello");
     event.insert("host", "example.com:1234");
     event.insert("roast", "beef.example.com:1234");
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
 
     let entry = find_entry(message.as_str()).await;
 
@@ -438,8 +420,6 @@ async fn splunk_configure_hostname() {
 
 #[tokio::test]
 async fn splunk_indexer_acknowledgements() {
-    let cx = SinkContext::default();
-
     let acknowledgements_config = HecClientAcknowledgementsConfig {
         query_interval: NonZeroU8::new(1).unwrap(),
         retry_limit: NonZeroU8::new(5).unwrap(),
@@ -451,12 +431,12 @@ async fn splunk_indexer_acknowledgements() {
         acknowledgements: acknowledgements_config,
         ..config(JsonSerializerConfig::default().into(), vec!["asdf".into()]).await
     };
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (tx, mut rx) = BatchNotifier::new_with_receiver();
     let (messages, events) = random_lines_with_stream(100, 10, Some(tx.clone()));
     drop(tx);
-    run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
 
     assert_eq!(rx.try_recv(), Ok(BatchStatus::Delivered));
     assert!(find_entries(messages.as_slice()).await);
@@ -464,15 +444,13 @@ async fn splunk_indexer_acknowledgements() {
 
 #[tokio::test]
 async fn splunk_indexer_acknowledgements_disabled_on_server() {
-    let cx = SinkContext::default();
-
     let config = config(JsonSerializerConfig::default().into(), vec!["asdf".into()]).await;
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (tx, mut rx) = BatchNotifier::new_with_receiver();
     let (messages, events) = random_lines_with_stream(100, 10, Some(tx.clone()));
     drop(tx);
-    run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
 
     // With indexer acknowledgements disabled on the server, events are still
     // acknowledged based on 200 OK
@@ -489,10 +467,6 @@ async fn splunk_auto_extracted_timestamp() {
         .map(|version| !version.starts_with("7."))
         .unwrap_or(true)
     {
-        let cx = SinkContext::default();
-
-
-
         let config = HecLogsSinkConfig {
             auto_extract_timestamp: Some(true),
             timestamp_configuration: Some(TimestampConfiguration{
@@ -508,7 +482,7 @@ async fn splunk_auto_extracted_timestamp() {
             ..config(JsonSerializerConfig::default().into(), vec![]).await
         };
 
-        let (sink, _) = config.build(cx).await.unwrap();
+        let sink = sink_context().then(|cx| config.build(cx));
 
         // With auto_extract_timestamp switched the timestamp comes from the message.
         // Note that as per <https://docs.splunk.com/Documentation/Splunk/latest/Data/Configuretimestamprecognition>
@@ -527,7 +501,8 @@ async fn splunk_auto_extracted_timestamp() {
             ),
         );
 
-        run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+        build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS)
+            .await;
 
         let entry = find_entry(&message).await;
 
@@ -559,8 +534,6 @@ async fn splunk_non_auto_extracted_timestamp() {
         .map(|version| !version.starts_with("7."))
         .unwrap_or(true)
     {
-        let cx = SinkContext::default();
-
         let config = HecLogsSinkConfig {
             auto_extract_timestamp: Some(false),
             timestamp_configuration: Some(TimestampConfiguration{
@@ -576,7 +549,7 @@ async fn splunk_non_auto_extracted_timestamp() {
             ..config(JsonSerializerConfig::default().into(), vec![]).await
         };
 
-        let (sink, _) = config.build(cx).await.unwrap();
+        let sink = sink_context().then(|cx| config.build(cx));
         let date = Utc::now().with_nanosecond(0).unwrap() - chrono::Duration::days(1999);
         let message = format!("this message is on {}", date.format("%Y-%m-%d %H:%M:%S"));
         let mut event = LogEvent::from(message.as_str());
@@ -591,7 +564,8 @@ async fn splunk_non_auto_extracted_timestamp() {
             ),
         );
 
-        run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+        build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS)
+            .await;
 
         let entry = find_entry(&message).await;
 

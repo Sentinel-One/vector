@@ -193,7 +193,7 @@ mod test {
     use std::{os::unix::net::UnixDatagram, path::PathBuf};
 
     use assert_matches::assert_matches;
-    use futures::stream::StreamExt;
+    use futures::{stream::StreamExt, FutureExt};
     use futures_util::stream;
     use serde_json::Value;
     use tokio::{
@@ -214,7 +214,8 @@ mod test {
         event::{Event, LogEvent},
         test_util::{
             components::{
-                assert_sink_compliance, build_run_and_assert_sink_compliance, SINK_TAGS,
+                assert_sink_compliance, build_run_and_assert_sink_compliance, sink_context,
+                SINK_TAGS,
             },
             next_addr, next_addr_v6, random_lines_with_stream, trace_init, CountReceiver,
         },
@@ -315,7 +316,8 @@ mod test {
 
     #[tokio::test]
     async fn sent_bytes_series_exists_after_build_tcp() {
-        let config = SocketSinkConfig::make_basic_tcp_config("127.0.0.1:1".to_string(), Default::default());
+        let config =
+            SocketSinkConfig::make_basic_tcp_config("127.0.0.1:1".to_string(), Default::default());
         crate::test_util::components::assert_sent_bytes_series_after_build(config).await;
     }
 
@@ -505,7 +507,7 @@ mod test {
             }),
             acknowledgements: Default::default(),
         };
-        let sink = async move { config.build(SinkContext::default()).await };
+        let sink = sink_context().then(move |cx| async move { config.build(cx).await });
         let (mut sender, receiver) = mpsc::channel::<Option<EventArray>>(0);
         let jh1 = tokio::spawn(async move {
             let stream = receiver
@@ -624,13 +626,11 @@ mod test {
             acknowledgements: Default::default(),
         };
 
-        let sink = async move { config.build(SinkContext::default()).await };
+        let sink = sink_context().then(move |cx| async move { config.build(cx).await });
 
         let (_, events) = random_lines_with_stream(1000, 10000, None);
         let sink_handle = tokio::spawn(build_run_and_assert_sink_compliance(
-            sink,
-            events,
-            &SINK_TAGS,
+            sink, events, &SINK_TAGS,
         ));
 
         // First listener

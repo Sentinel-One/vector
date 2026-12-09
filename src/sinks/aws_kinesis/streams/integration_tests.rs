@@ -3,7 +3,7 @@
 
 use aws_sdk_kinesis::types::{Record, ShardIteratorType};
 use aws_smithy_types::DateTime;
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 
 use tokio::time::{sleep, Duration};
 use vector_lib::codecs::TextSerializerConfig;
@@ -12,10 +12,10 @@ use vector_lib::lookup::lookup_v2::ConfigValuePath;
 use super::{config::KinesisClientBuilder, *};
 use crate::{
     aws::{create_client, AwsAuthentication, RegionOrEndpoint},
-    config::{ProxyConfig, SinkConfig, SinkContext},
+    config::{ProxyConfig, SinkConfig},
     sinks::util::{BatchConfig, Compression},
     test_util::{
-        components::{run_and_assert_sink_compliance, AWS_SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, AWS_SINK_TAGS},
         random_lines_with_stream, random_string,
     },
 };
@@ -52,9 +52,7 @@ async fn kinesis_put_records_with_partition_key() {
 
     let config = KinesisStreamsSinkConfig { batch, base };
 
-    let cx = SinkContext::default();
-
-    let sink = config.build(cx).await.unwrap().0;
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let timestamp = chrono::Utc::now().timestamp_millis();
 
@@ -67,7 +65,7 @@ async fn kinesis_put_records_with_partition_key() {
         events
     });
 
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
 
     // Hard-coded sleeps are bad, but we're waiting on localstack's state to converge.
     sleep(Duration::from_secs(1)).await;
@@ -111,15 +109,13 @@ async fn kinesis_put_records_without_partition_key() {
 
     let config = KinesisStreamsSinkConfig { batch, base };
 
-    let cx = SinkContext::default();
-
-    let sink = config.build(cx).await.unwrap().0;
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let timestamp = chrono::Utc::now().timestamp_millis();
 
     let (mut input_lines, events) = random_lines_with_stream(100, 11, None);
 
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
 
     // Hard-coded sleeps are bad, but we're waiting on localstack's state to converge.
     sleep(Duration::from_secs(1)).await;

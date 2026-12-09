@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 use chrono::{TimeZone, Utc};
-use futures::{future::ready, stream};
+use futures::{future::ready, stream, FutureExt};
 use http::Uri;
 use indoc::indoc;
 use serde::Deserialize;
@@ -25,7 +25,7 @@ use crate::{
         },
     },
     test_util::{
-        components::{build_run_and_assert_sink_compliance, HTTP_SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, HTTP_SINK_TAGS},
         http::{always_200_response, spawn_blackhole_http_server},
     },
 };
@@ -54,11 +54,10 @@ async fn component_spec_compliance() {
     config.auth.api_key = Some("fake".to_string().into());
     config.endpoint = mock_endpoint.to_string();
 
-    let sink = async { config.build(SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let event = Event::Log(LogEvent::from("simple message"));
-    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS)
-        .await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
 }
 
 #[test]

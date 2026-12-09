@@ -1,12 +1,12 @@
 //! Unit tests for the `honeycomb` sink.
 
-use futures::{future::ready, stream};
+use futures::{future::ready, stream, FutureExt};
 use serde::Deserialize;
 
 use crate::{
     sinks::prelude::*,
     test_util::{
-        components::{build_run_and_assert_sink_compliance, HTTP_SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, HTTP_SINK_TAGS},
         http::{always_200_response, spawn_blackhole_http_server},
     },
 };
@@ -27,9 +27,8 @@ async fn component_spec_compliance() {
         .expect("config should be valid");
     config.endpoint = mock_endpoint.to_string();
 
-    let sink = async { config.build(SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let event = Event::Log(LogEvent::from("simple message"));
-    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS)
-        .await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
 }

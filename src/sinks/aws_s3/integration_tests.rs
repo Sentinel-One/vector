@@ -22,10 +22,13 @@ use aws_sdk_s3::{
 use aws_smithy_runtime_api::client::result::SdkError;
 use bytes::Buf;
 use flate2::read::MultiGzDecoder;
-use futures::{stream, Stream};
+use futures::{stream, FutureExt, Stream};
 use similar_asserts::assert_eq;
 use tokio_stream::StreamExt;
-use vector_lib::codecs::{encoding::FramingConfig, TextSerializerConfig};
+use vector_lib::codecs::{
+    encoding::{BatchEncodingConfig, BatchSerializerConfig, EventEncodingConfig, SerializerConfig},
+    TextSerializerConfig,
+};
 use vector_lib::{
     config::proxy::ProxyConfig,
     event::{BatchNotifier, BatchStatus, BatchStatusReceiver, Event, EventArray, LogEvent},
@@ -35,7 +38,7 @@ use super::S3SinkConfig;
 use crate::{
     aws::{create_client, AwsAuthentication, RegionOrEndpoint},
     common::s3::S3ClientBuilder,
-    config::SinkContext,
+    config::{SinkConfig, SinkContext},
     sinks::{
         aws_s3::config::default_filename_time_format,
         s3_common::config::{S3Options, S3ServerSideEncryption},
@@ -43,8 +46,8 @@ use crate::{
     },
     test_util::{
         components::{
-            run_and_assert_sink_compliance, run_and_assert_sink_error, AWS_SINK_TAGS,
-            COMPONENT_ERROR_TAGS,
+            build_run_and_assert_sink_compliance, run_and_assert_sink_error, sink_context,
+            AWS_SINK_TAGS, COMPONENT_ERROR_TAGS,
         },
         random_lines_with_stream, random_string,
     },
@@ -56,8 +59,6 @@ fn s3_address() -> String {
 
 #[tokio::test]
 async fn s3_insert_message_into_with_flat_key_prefix() {
-    let cx = SinkContext::default();
-
     let bucket = uuid::Uuid::new_v4().to_string();
 
     create_bucket(&bucket, false).await;
@@ -65,14 +66,10 @@ async fn s3_insert_message_into_with_flat_key_prefix() {
     let mut config = config(&bucket, 1000000);
     config.key_prefix = "test-prefix".to_string();
     let prefix = config.key_prefix.clone();
-    let service = config
-        .create_service(&cx.globals.proxy, cx.bytes_sent.clone())
-        .await
-        .unwrap();
-    let sink = config.build_processor(service, cx).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (lines, events, receiver) = make_events_batch(100, 10);
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
     assert_eq!(receiver.await, BatchStatus::Delivered);
 
     let keys = get_keys(&bucket, prefix).await;
@@ -93,8 +90,6 @@ async fn s3_insert_message_into_with_flat_key_prefix() {
 
 #[tokio::test]
 async fn s3_insert_message_into_with_folder_key_prefix() {
-    let cx = SinkContext::default();
-
     let bucket = uuid::Uuid::new_v4().to_string();
 
     create_bucket(&bucket, false).await;
@@ -102,14 +97,10 @@ async fn s3_insert_message_into_with_folder_key_prefix() {
     let mut config = config(&bucket, 1000000);
     config.key_prefix = "test-prefix/".to_string();
     let prefix = config.key_prefix.clone();
-    let service = config
-        .create_service(&cx.globals.proxy, cx.bytes_sent.clone())
-        .await
-        .unwrap();
-    let sink = config.build_processor(service, cx).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (lines, events, receiver) = make_events_batch(100, 10);
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
     assert_eq!(receiver.await, BatchStatus::Delivered);
 
     let keys = get_keys(&bucket, prefix).await;
@@ -130,8 +121,6 @@ async fn s3_insert_message_into_with_folder_key_prefix() {
 
 #[tokio::test]
 async fn s3_insert_message_into_with_ssekms_key_id() {
-    let cx = SinkContext::default();
-
     let bucket = uuid::Uuid::new_v4().to_string();
 
     create_bucket(&bucket, false).await;
@@ -142,14 +131,10 @@ async fn s3_insert_message_into_with_ssekms_key_id() {
     config.options.server_side_encryption = Some(S3ServerSideEncryption::AwsKms);
     config.options.ssekms_key_id = Some("alias/aws/s3".to_string());
 
-    let service = config
-        .create_service(&cx.globals.proxy, cx.bytes_sent.clone())
-        .await
-        .unwrap();
-    let sink = config.build_processor(service, cx).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (lines, events, receiver) = make_events_batch(100, 10);
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
     assert_eq!(receiver.await, BatchStatus::Delivered);
 
     let keys = get_keys(&bucket, prefix).await;
@@ -170,8 +155,6 @@ async fn s3_insert_message_into_with_ssekms_key_id() {
 
 #[tokio::test]
 async fn s3_rotate_files_after_the_buffer_size_is_reached() {
-    let cx = SinkContext::default();
-
     let bucket = uuid::Uuid::new_v4().to_string();
 
     create_bucket(&bucket, false).await;
@@ -183,11 +166,7 @@ async fn s3_rotate_files_after_the_buffer_size_is_reached() {
         ..config(&bucket, 10)
     };
     let prefix = config.key_prefix.clone();
-    let service = config
-        .create_service(&cx.globals.proxy, cx.bytes_sent.clone())
-        .await
-        .unwrap();
-    let sink = config.build_processor(service, cx).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (lines, _events) = random_lines_with_stream(100, 30, None);
 
@@ -204,7 +183,7 @@ async fn s3_rotate_files_after_the_buffer_size_is_reached() {
         Event::from(e)
     });
 
-    run_and_assert_sink_compliance(sink, stream::iter(events), &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &AWS_SINK_TAGS).await;
 
     // Hard-coded sleeps are bad, but we're waiting on localstack's state to converge.
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -230,7 +209,6 @@ async fn s3_gzip() {
     // to 1000, and using gzip compression.  We test to ensure that all of the keys we end up
     // writing represent the sum total of the lines: we expect 3 batches, each of which should
     // have 1000 lines.
-    let cx = SinkContext::default();
 
     let bucket = uuid::Uuid::new_v4().to_string();
 
@@ -245,14 +223,10 @@ async fn s3_gzip() {
     };
 
     let prefix = config.key_prefix.clone();
-    let service = config
-        .create_service(&cx.globals.proxy, cx.bytes_sent.clone())
-        .await
-        .unwrap();
-    let sink = config.build_processor(service, cx).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (lines, events, receiver) = make_events_batch(100, batch_size * batch_multiplier);
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
     assert_eq!(receiver.await, BatchStatus::Delivered);
 
     let keys = get_keys(&bucket, prefix).await;
@@ -278,7 +252,6 @@ async fn s3_zstd() {
     // to 1000, and using zstd compression.  We test to ensure that all of the keys we end up
     // writing represent the sum total of the lines: we expect 3 batches, each of which should
     // have 1000 lines.
-    let cx = SinkContext::default();
 
     let bucket = uuid::Uuid::new_v4().to_string();
 
@@ -293,14 +266,10 @@ async fn s3_zstd() {
     };
 
     let prefix = config.key_prefix.clone();
-    let service = config
-        .create_service(&cx.globals.proxy, cx.bytes_sent.clone())
-        .await
-        .unwrap();
-    let sink = config.build_processor(service, cx).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (lines, events, receiver) = make_events_batch(100, batch_size * batch_multiplier);
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
     assert_eq!(receiver.await, BatchStatus::Delivered);
 
     let keys = get_keys(&bucket, prefix).await;
@@ -326,8 +295,6 @@ async fn s3_zstd() {
 // https://github.com/localstack/localstack/issues/4166
 #[tokio::test]
 async fn s3_insert_message_into_object_lock() {
-    let cx = SinkContext::default();
-
     let bucket = uuid::Uuid::new_v4().to_string();
 
     create_bucket(&bucket, true).await;
@@ -358,14 +325,10 @@ async fn s3_insert_message_into_object_lock() {
 
     let config = config(&bucket, 1000000);
     let prefix = config.key_prefix.clone();
-    let service = config
-        .create_service(&cx.globals.proxy, cx.bytes_sent.clone())
-        .await
-        .unwrap();
-    let sink = config.build_processor(service, cx).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (lines, events, receiver) = make_events_batch(100, 10);
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
     assert_eq!(receiver.await, BatchStatus::Delivered);
 
     let keys = get_keys(&bucket, prefix).await;
@@ -447,8 +410,6 @@ async fn s3_healthchecks_invalid_bucket() {
 
 #[tokio::test]
 async fn s3_flush_on_exhaustion() {
-    let cx = SinkContext::default();
-
     let bucket = uuid::Uuid::new_v4().to_string();
     create_bucket(&bucket, false).await;
 
@@ -466,7 +427,14 @@ async fn s3_flush_on_exhaustion() {
             filename_extension: None,
             options: S3Options::default(),
             region: RegionOrEndpoint::with_both("us-east-1", s3_address()),
-            encoding: (None::<FramingConfig>, TextSerializerConfig::default()).into(),
+            encoding: BatchEncodingConfig {
+                framing: None,
+                encoding: BatchSerializerConfig::Stack(EventEncodingConfig {
+                    framing: None,
+                    serializer: SerializerConfig::Text(TextSerializerConfig::default()),
+                }),
+                transformer: Default::default(),
+            },
             compression: Compression::None,
             batch,
             request: TowerRequestConfig::default(),
@@ -478,11 +446,7 @@ async fn s3_flush_on_exhaustion() {
         }
     };
     let prefix = config.key_prefix.clone();
-    let service = config
-        .create_service(&cx.globals.proxy, cx.bytes_sent.clone())
-        .await
-        .unwrap();
-    let sink = config.build_processor(service, cx).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (lines, _events) = random_lines_with_stream(100, 2, None); // only generate two events (less than batch size)
 
@@ -501,12 +465,12 @@ async fn s3_flush_on_exhaustion() {
 
     // Here, we validate that the s3 sink flushes when its source stream is exhausted
     // by giving it a number of inputs less than the batch size, verifying that the
-    // outputs for the in-flight batch are flushed. By timing out in 3 seconds with a
-    // flush period of ten seconds, we verify that the flush is triggered *at stream
-    // completion* and not because of periodic flushing.
+    // outputs for the in-flight batch are flushed. By timing out in 8 seconds (this includes
+    // building the sink) with a flush period of ten seconds, we verify that the flush is
+    // triggered *at stream completion* and not because of periodic flushing.
     assert!(tokio::time::timeout(
-        Duration::from_secs(3),
-        run_and_assert_sink_compliance(sink, stream::iter(events), &AWS_SINK_TAGS)
+        Duration::from_secs(8),
+        build_run_and_assert_sink_compliance(sink, stream::iter(events), &AWS_SINK_TAGS)
     )
     .await
     .is_ok());
@@ -559,7 +523,14 @@ fn config(bucket: &str, batch_size: usize) -> S3SinkConfig {
         filename_extension: None,
         options: S3Options::default(),
         region: RegionOrEndpoint::with_both("us-east-1", s3_address()),
-        encoding: (None::<FramingConfig>, TextSerializerConfig::default()).into(),
+        encoding: BatchEncodingConfig {
+            framing: None,
+            encoding: BatchSerializerConfig::Stack(EventEncodingConfig {
+                framing: None,
+                serializer: SerializerConfig::Text(TextSerializerConfig::default()),
+            }),
+            transformer: Default::default(),
+        },
         compression: Compression::None,
         batch,
         request: TowerRequestConfig::default(),

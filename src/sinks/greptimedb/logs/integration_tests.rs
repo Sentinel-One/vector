@@ -1,12 +1,12 @@
 use chrono::{DateTime, Utc};
-use futures::stream;
+use futures::{stream, FutureExt};
 use vector_lib::event::{Event, LogEvent};
 
 use crate::{
-    config::{SinkConfig, SinkContext},
+    config::SinkConfig,
     sinks::util::test::load_sink,
     test_util::{
-        components::{run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         trace_init,
     },
 };
@@ -31,7 +31,7 @@ pipeline_name = "test"
     let pipeline = "processors:\n  - date:\n      field: timestamp\n      formats:\n        - \"%Y-%m-%dT%H:%M:%S%.9fZ\"\n      ignore_missing: true\n\ntransform:\n  - fields:\n      - name\n      - namespace\n      - kind\n      - message   \n    type: string\n  - field: timestamp\n    type: time\n    index: timestamp";
 
     let config = load_sink::<GreptimeDBLogsConfig>(&cfg).unwrap();
-    let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let client = GreptimeClient::new(greptimedb_http_endpoint.clone());
 
@@ -44,7 +44,7 @@ pipeline_name = "test"
     let base_time = Utc::now();
     let events: Vec<_> = (0..10).map(|idx| create_event(idx, base_time)).collect();
 
-    run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
 
     let query_response = client.query("SELECT * FROM logs").await;
     let result: serde_json::Value =
@@ -73,7 +73,7 @@ dbname = "public"
     );
 
     let config = load_sink::<GreptimeDBLogsConfig>(&cfg).unwrap();
-    let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let client = GreptimeClient::new(greptimedb_http_endpoint.clone());
 
@@ -83,7 +83,7 @@ dbname = "public"
     let base_time = Utc::now();
     let events: Vec<_> = (0..10).map(|idx| create_event(idx, base_time)).collect();
 
-    run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
 
     let query_response = client.query("SELECT * FROM logs2").await;
     let result: serde_json::Value =

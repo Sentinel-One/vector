@@ -5,12 +5,12 @@ use crate::{
     shutdown::ShutdownSignal,
     template::Template,
     test_util::{
-        components::{run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         random_lines_with_stream, random_string,
     },
     SourceSender,
 };
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use std::{collections::HashSet, sync::Arc, time::Duration};
 use vector_lib::config::LogNamespace;
 
@@ -75,8 +75,7 @@ async fn amqp_happy_path() {
         .await
         .unwrap();
 
-    let cx = SinkContext::default();
-    let (sink, healthcheck) = config.build(cx).await.unwrap();
+    let (_, healthcheck) = config.build(SinkContext::default()).await.unwrap();
     healthcheck.await.expect("Health check failed");
 
     // prepare consumer
@@ -113,7 +112,8 @@ async fn amqp_happy_path() {
 
     let num_events = 1000;
     let (input, events) = random_lines_with_stream(100, num_events, None);
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    let sink = sink_context().then(|cx| config.build(cx));
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     // loop instead of iter so we can set a timeout
     let mut failures = 0;
@@ -160,8 +160,7 @@ async fn amqp_round_trip() {
         .await
         .unwrap();
 
-    let cx = SinkContext::default();
-    let (amqp_sink, healthcheck) = config.build(cx).await.unwrap();
+    let (_, healthcheck) = config.build(SinkContext::default()).await.unwrap();
     healthcheck.await.expect("Health check failed");
 
     let source_cfg = crate::sources::amqp::AmqpSourceConfig {
@@ -211,7 +210,8 @@ async fn amqp_round_trip() {
     let events_fut = async move {
         let num_events = 1000;
         let (_, events) = random_lines_with_stream(100, num_events, None);
-        run_and_assert_sink_compliance(amqp_sink, events, &SINK_TAGS).await;
+        let amqp_sink = sink_context().then(|cx| config.build(cx));
+        build_run_and_assert_sink_compliance(amqp_sink, events, &SINK_TAGS).await;
         num_events
     };
     let nb_events_published = tokio::spawn(events_fut).await.unwrap();

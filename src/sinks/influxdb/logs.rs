@@ -394,7 +394,7 @@ fn to_field(value: &Value) -> Field {
 #[cfg(test)]
 mod tests {
     use chrono::{offset::TimeZone, Utc};
-    use futures::{channel::mpsc, stream, StreamExt};
+    use futures::{channel::mpsc, stream, FutureExt, StreamExt};
     use http::{request::Parts, StatusCode};
     use indoc::indoc;
 
@@ -408,7 +408,7 @@ mod tests {
         },
         test_util::{
             components::{
-                build_run_and_assert_sink_compliance, run_and_assert_sink_error,
+                build_run_and_assert_sink_compliance, run_and_assert_sink_error, sink_context,
                 COMPONENT_ERROR_TAGS, HTTP_SINK_TAGS,
             },
             next_addr,
@@ -800,7 +800,7 @@ mod tests {
 
         if batch_status == BatchStatus::Delivered {
             // Built inside the compliance wrapper, after it installs the metrics recorder.
-            let sink = async { config.build(SinkContext::default()).await };
+            let sink = sink_context().then(|cx| config.build(cx));
             build_run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
         } else {
             let (sink, _) = config.build(cx).await.unwrap();
@@ -875,7 +875,7 @@ mod integration_tests {
     use std::sync::Arc;
 
     use chrono::Utc;
-    use futures::stream;
+    use futures::{stream, FutureExt};
     use vrl::value;
 
     use vector_lib::codecs::BytesDeserializerConfig;
@@ -884,13 +884,14 @@ mod integration_tests {
     use vector_lib::lookup::{owned_value_path, path};
 
     use crate::{
-        config::SinkContext,
         sinks::influxdb::{
             logs::InfluxDbLogsConfig,
             test_util::{address_v2, onboarding_v2, BUCKET, ORG, TOKEN},
             InfluxDb2Settings,
         },
-        test_util::components::{run_and_assert_sink_compliance, HTTP_SINK_TAGS},
+        test_util::components::{
+            build_run_and_assert_sink_compliance, sink_context, HTTP_SINK_TAGS,
+        },
     };
 
     use super::*;
@@ -905,8 +906,6 @@ mod integration_tests {
             "vector-{}",
             now.timestamp_nanos_opt().expect("Timestamp out of range")
         );
-
-        let cx = SinkContext::default();
 
         let config = InfluxDbLogsConfig {
             namespace: None,
@@ -929,7 +928,7 @@ mod integration_tests {
             source_type_key: None,
         };
 
-        let (sink, _) = config.build(cx).await.unwrap();
+        let sink = sink_context().then(|cx| config.build(cx));
 
         let (batch, mut receiver) = BatchNotifier::new_with_receiver();
 
@@ -974,7 +973,7 @@ mod integration_tests {
             Event::Log(namespaced_log),
         ];
 
-        run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
+        build_run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
 
         assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 

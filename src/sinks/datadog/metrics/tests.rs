@@ -1,4 +1,4 @@
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use indoc::indoc;
 use vector_lib::finalization::{BatchNotifier, BatchStatus};
 
@@ -9,7 +9,7 @@ use crate::{
     extra_context::ExtraContext,
     sinks::util::test::load_sink,
     test_util::{
-        components::{build_run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         next_addr, random_metrics_with_stream,
     },
 };
@@ -31,13 +31,12 @@ async fn global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink = async move {
-        let cx = SinkContext {
+    let sink = sink_context().then(|cx| {
+        config.build(SinkContext {
             extra_context,
-            ..SinkContext::default()
-        };
-        config.build(cx).await
-    };
+            ..cx
+        })
+    });
 
     let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
     tokio::spawn(server);
@@ -79,13 +78,12 @@ async fn override_global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink = async move {
-        let cx = SinkContext {
+    let sink = sink_context().then(|cx| {
+        config.build(SinkContext {
             extra_context,
-            ..SinkContext::default()
-        };
-        config.build(cx).await
-    };
+            ..cx
+        })
+    });
 
     let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
     tokio::spawn(server);

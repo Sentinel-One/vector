@@ -1,15 +1,14 @@
 use chrono::Utc;
-use futures::{future::ready, stream};
+use futures::{future::ready, stream, FutureExt};
 use serde::Deserialize;
 use vector_lib::event::{Metric, MetricKind, MetricValue};
 
 use super::config::StackdriverConfig;
 use crate::{
-    config::SinkContext,
     gcp::GcpAuthConfig,
     sinks::{prelude::*, util::test::build_test_server},
     test_util::{
-        components::{build_run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         http::{always_200_response, spawn_blackhole_http_server},
         next_addr,
     },
@@ -34,7 +33,7 @@ async fn component_spec_compliance() {
     config.auth.api_key = Some("fake".to_string().into());
     config.endpoint = mock_endpoint.to_string();
 
-    let sink = async { config.build(SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let event = Event::Metric(Metric::new(
         "gauge-test",
@@ -59,7 +58,7 @@ async fn sends_metric() {
     let (rx, trigger, server) = build_test_server(in_addr);
     tokio::spawn(server);
 
-    let sink = async { config.build(SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
     let timestamp = Utc::now();
 
     let event = Event::Metric(
@@ -119,7 +118,7 @@ async fn sends_multiple_metrics() {
     let (rx, trigger, server) = build_test_server(in_addr);
     tokio::spawn(server);
 
-    let sink = async { config.build(SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let timestamp1 = Utc::now();
     let timestamp2 = Utc::now();
@@ -205,7 +204,7 @@ async fn does_not_aggregate_metrics() {
     let (rx, trigger, server) = build_test_server(in_addr);
     tokio::spawn(server);
 
-    let sink = async { config.build(SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let timestamp1 = Utc::now();
     let timestamp2 = Utc::now();

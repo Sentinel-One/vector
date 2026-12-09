@@ -1,7 +1,7 @@
 use std::{convert::TryFrom, future::Future, num::NonZeroU32};
 
 use chrono::Utc;
-use futures::{future::ready, stream};
+use futures::{future::ready, stream, FutureExt};
 use serde::Deserialize;
 use serde_json::{json, to_value};
 use vector_lib::config::{init_telemetry, Tags, Telemetry};
@@ -9,12 +9,12 @@ use vrl::value;
 
 use super::*;
 use crate::{
-    config::{GenerateConfig, SinkConfig, SinkContext},
+    config::{GenerateConfig, SinkConfig},
     event::{Event, LogEvent, Metric, MetricKind, MetricValue},
     test_util::{
         components::{
             build_run_and_assert_data_volume_sink_compliance, build_run_and_assert_sink_compliance,
-            DATA_VOLUME_SINK_TAGS, SINK_TAGS,
+            sink_context, DATA_VOLUME_SINK_TAGS, SINK_TAGS,
         },
         http::{always_200_response, spawn_blackhole_http_server},
     },
@@ -38,7 +38,7 @@ async fn sink() -> (
         .expect("config should be valid");
     config.override_uri = Some(mock_endpoint);
 
-    let sink = async move { config.build(SinkContext::default()).await };
+    let sink = sink_context().then(move |cx| async move { config.build(cx).await });
 
     let event = Event::Log(LogEvent::from("simple message"));
 

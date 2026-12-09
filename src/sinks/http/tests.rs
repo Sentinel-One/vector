@@ -10,7 +10,7 @@ use std::sync::{atomic, Arc};
 
 use bytes::{Buf, Bytes};
 use flate2::{read::MultiGzDecoder, read::ZlibDecoder};
-use futures::stream;
+use futures::{stream, FutureExt};
 use headers::{Authorization, HeaderMapExt};
 use hyper::{Body, Method, Response, StatusCode};
 use serde::{de, Deserialize};
@@ -36,7 +36,7 @@ use crate::{
         },
     },
     test_util::{
-        components::{self, COMPONENT_ERROR_TAGS, HTTP_SINK_TAGS},
+        components::{self, sink_context, COMPONENT_ERROR_TAGS, HTTP_SINK_TAGS},
         next_addr, random_lines_with_stream,
     },
 };
@@ -551,7 +551,7 @@ async fn run_sink(extra_config: &str, assert_parts: impl Fn(http::request::Parts
 
     let (in_addr, config) = sink_config(extra_config);
     // Built inside the compliance wrapper, after it installs the metrics recorder.
-    let sink = async { config.build(SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (rx, trigger, server) = build_test_server(in_addr);
     tokio::spawn(server);

@@ -158,7 +158,7 @@ fn map_timestamp(mut events: EventArray) -> EventArray {
 
 #[cfg(test)]
 mod tests {
-    use futures::StreamExt;
+    use futures::{FutureExt, StreamExt};
     use indoc::indoc;
 
     use super::*;
@@ -166,7 +166,7 @@ mod tests {
         config::SinkConfig,
         sinks::util::test::{build_test_server, load_sink},
         test_util::{
-            components::{self, HTTP_SINK_TAGS},
+            components::{self, sink_context, HTTP_SINK_TAGS},
             next_addr, random_lines_with_stream,
         },
     };
@@ -192,7 +192,7 @@ mod tests {
         // to our local server
         config.endpoint = Some(format!("http://{}", addr));
 
-        let sink = async { config.build(SinkContext::default()).await };
+        let sink = sink_context().then(|cx| config.build(cx));
 
         let (mut rx, _trigger, server) = build_test_server(addr);
         tokio::spawn(server);

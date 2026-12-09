@@ -941,26 +941,27 @@ mod tests {
 #[cfg(test)]
 mod integration_tests {
     use chrono::{SecondsFormat, Utc};
-    use futures::stream;
+    use futures::{stream, FutureExt};
     use similar_asserts::assert_eq;
     use vector_lib::metric_tags;
 
     use crate::{
-        config::{SinkConfig, SinkContext},
+        config::SinkConfig,
         event::{
             metric::{Metric, MetricKind, MetricValue},
             Event,
         },
-        http::HttpClient,
         sinks::influxdb::{
-            metrics::{default_summary_quantiles, InfluxDbConfig, InfluxDbSvc},
+            metrics::{default_summary_quantiles, InfluxDbConfig},
             test_util::{
                 address_v1, address_v2, cleanup_v1, format_timestamp, onboarding_v1, onboarding_v2,
                 query_v1, BUCKET, ORG, TOKEN,
             },
             InfluxDb1Settings, InfluxDb2Settings,
         },
-        test_util::components::{run_and_assert_sink_compliance, HTTP_SINK_TAGS},
+        test_util::components::{
+            build_run_and_assert_sink_compliance, sink_context, HTTP_SINK_TAGS,
+        },
         tls::{self, TlsConfig},
     };
 
@@ -985,8 +986,6 @@ mod integration_tests {
         crate::test_util::trace_init();
         let database = onboarding_v1(url).await;
 
-        let cx = SinkContext::default();
-
         let config = InfluxDbConfig {
             endpoint: url.to_string(),
             influxdb1_settings: Some(InfluxDb1Settings {
@@ -1007,8 +1006,9 @@ mod integration_tests {
         };
 
         let events: Vec<_> = (0..10).map(create_event).collect();
-        let (sink, _) = config.build(cx).await.expect("error when building config");
-        run_and_assert_sink_compliance(sink, stream::iter(events.clone()), &HTTP_SINK_TAGS).await;
+        let sink = sink_context().then(|cx| config.build(cx));
+        build_run_and_assert_sink_compliance(sink, stream::iter(events.clone()), &HTTP_SINK_TAGS)
+            .await;
 
         let res = query_v1_json(url, &format!("show series on {}", database)).await;
 
@@ -1080,8 +1080,6 @@ mod integration_tests {
         let endpoint = address_v2();
         onboarding_v2(&endpoint).await;
 
-        let cx = SinkContext::default();
-
         let config = InfluxDbConfig {
             endpoint,
             influxdb1_settings: None,
@@ -1122,13 +1120,8 @@ mod integration_tests {
             events.push(event);
         }
 
-        let app_info = crate::http::AppInfo {
-            name: "vector-integration-tests".to_string(),
-            version: "0.1.0".to_string(),
-        };
-        let client = HttpClient::new(None, cx.proxy(), &app_info).unwrap();
-        let sink = InfluxDbSvc::new(config, client, cx.bytes_sent.clone()).unwrap();
-        run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
+        let sink = sink_context().then(|cx| config.build(cx));
+        build_run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
 
         let mut body = std::collections::HashMap::new();
         body.insert("query", format!("from(bucket:\"my-bucket\") |> range(start: 0) |> filter(fn: (r) => r._measurement == \"ns.{}\")", metric));

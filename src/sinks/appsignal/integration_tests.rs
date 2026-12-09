@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use futures::{channel::mpsc::Receiver, stream, StreamExt};
+use futures::{channel::mpsc::Receiver, stream, FutureExt, StreamExt};
 use http::header::AUTHORIZATION;
 use hyper::StatusCode;
 use indoc::indoc;
@@ -13,8 +13,8 @@ use crate::{
     sinks::util::test::{build_test_server_status, load_sink},
     test_util::{
         components::{
-            assert_sink_compliance, assert_sink_error, run_and_assert_sink_compliance,
-            COMPONENT_ERROR_TAGS, HTTP_SINK_TAGS,
+            assert_sink_compliance, assert_sink_error, build_run_and_assert_sink_compliance,
+            sink_context, COMPONENT_ERROR_TAGS, HTTP_SINK_TAGS,
         },
         generate_lines_with_stream, map_event_batch_stream, next_addr,
     },
@@ -55,14 +55,13 @@ async fn logs_real_endpoint() {
     "#};
     let config = config.replace("${TEST_APPSIGNAL_PUSH_API_KEY}", &push_api_key());
     let config = load_sink::<AppsignalConfig>(config.as_str()).unwrap();
-    let cx = crate::config::SinkContext::default();
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
     let (batch, receiver) = BatchNotifier::new_with_receiver();
     let generator = |index| format!("this is a log with index {}", index);
     let (_, events) = generate_lines_with_stream(generator, 10, Some(batch));
 
-    run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
 
     assert_eq!(receiver.await, BatchStatus::Delivered);
 }

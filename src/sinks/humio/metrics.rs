@@ -231,7 +231,7 @@ impl StreamSink<EventArray> for HumioMetricsSink {
 #[cfg(test)]
 mod tests {
     use chrono::{offset::TimeZone, Utc};
-    use futures::stream;
+    use futures::{stream, FutureExt};
     use indoc::indoc;
     use similar_asserts::assert_eq;
     use vector_lib::metric_tags;
@@ -245,7 +245,7 @@ mod tests {
         sinks::util::test::{build_test_server, load_sink},
         test_util::{
             self,
-            components::{build_run_and_assert_sink_compliance, HTTP_SINK_TAGS},
+            components::{build_run_and_assert_sink_compliance, sink_context, HTTP_SINK_TAGS},
         },
     };
 
@@ -287,7 +287,7 @@ mod tests {
         // to our local server
         config.endpoint = format!("http://{}", addr);
 
-        let sink = async { config.build(SinkContext::default()).await };
+        let sink = sink_context().then(|cx| config.build(cx));
 
         let (rx, _trigger, server) = build_test_server(addr);
         tokio::spawn(server);
@@ -353,7 +353,7 @@ mod tests {
         // to our local server
         config.endpoint = format!("http://{}", addr);
 
-        let sink = async { config.build(SinkContext::default()).await };
+        let sink = sink_context().then(|cx| config.build(cx));
 
         let (rx, _trigger, server) = build_test_server(addr);
         tokio::spawn(server);

@@ -465,7 +465,7 @@ fn make_header((name, value): (&String, &String)) -> crate::Result<(HeaderName, 
 
 #[cfg(test)]
 mod tests {
-    use futures_util::{future::ready, stream};
+    use futures_util::{future::ready, stream, FutureExt};
     use vector_lib::codecs::encoding::{
         BatchEncodingConfig, BatchSerializerConfig, EventEncodingConfig,
         FramingConfig, JsonSerializerConfig, SerializerConfig, TextSerializerConfig,
@@ -477,7 +477,7 @@ mod tests {
     use crate::codecs::Transformer;
     use crate::event::LogEvent;
     use crate::test_util::{
-        components::{build_run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         http::{always_200_response, spawn_blackhole_http_server},
     };
 
@@ -543,15 +543,14 @@ mod tests {
 
         let config =
             default_config(stack_encoding_config(JsonSerializerConfig::default().into()));
-        let sink = async {
+        let sink = sink_context().map(|cx| {
             config
-                .build_sink(client, mock_endpoint, GcpAuthenticator::None, SinkContext::default())
+                .build_sink(client, mock_endpoint, GcpAuthenticator::None, cx)
                 .map(|sink| (sink, futures::FutureExt::boxed(futures::future::ok(()))))
-        };
+        });
 
         let event = Event::Log(LogEvent::from("simple message"));
-        build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &SINK_TAGS)
-            .await;
+        build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &SINK_TAGS).await;
     }
 
     #[test]

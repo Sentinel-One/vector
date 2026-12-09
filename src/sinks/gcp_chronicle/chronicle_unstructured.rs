@@ -1,8 +1,8 @@
 //! This sink sends data to Google Chronicles unstructured log entries endpoint.
 //! See <https://cloud.google.com/chronicle/docs/reference/ingestion-api#unstructuredlogentries>
 //! for more information.
-use metrics::Counter;
 use bytes::{Bytes, BytesMut};
+use metrics::Counter;
 
 use futures_util::{future::BoxFuture, task::Poll};
 use goauth::scopes::Scope;
@@ -607,7 +607,7 @@ mod integration_tests {
     use super::*;
     use crate::test_util::{
         components::{
-            run_and_assert_sink_compliance, run_and_assert_sink_error, COMPONENT_ERROR_TAGS,
+            build_run_and_assert_sink_compliance, run_and_assert_sink_error, COMPONENT_ERROR_TAGS,
             SINK_TAGS,
         },
         random_events_with_stream, random_string, trace_init,
@@ -646,7 +646,7 @@ mod integration_tests {
         trace_init();
 
         let log_type = random_string(10);
-        let (sink, healthcheck) =
+        let (_, healthcheck) =
             config_build(&log_type, "/home/vector/scripts/integration/gcp/auth.json")
                 .await
                 .expect("Building sink failed");
@@ -655,7 +655,8 @@ mod integration_tests {
 
         let (batch, mut receiver) = BatchNotifier::new_with_receiver();
         let (input, events) = random_events_with_stream(100, 100, Some(batch));
-        run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+        let sink = config_build(&log_type, "/home/vector/scripts/integration/gcp/auth.json");
+        build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
         assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
         let response = pull_messages(&log_type).await;

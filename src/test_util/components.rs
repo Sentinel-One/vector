@@ -189,8 +189,9 @@ pub fn sent_bytes_series(component_id: Option<&str>) -> Option<Metric> {
         .into_iter()
         .find(|metric| {
             metric.name() == "component_sent_bytes_total"
-                && component_id
-                    .map_or(true, |id| metric.tag_value("component_id").as_deref() == Some(id))
+                && component_id.map_or(true, |id| {
+                    metric.tag_value("component_id").as_deref() == Some(id)
+                })
         })
 }
 
@@ -490,9 +491,15 @@ where
     .await;
 }
 
+/// Async so the context, and its sent-bytes counter, is created only after the compliance wrapper
+/// resets the metrics registry: `sink_context().then(|cx| config.build(cx))`.
+pub async fn sink_context() -> crate::config::SinkContext {
+    crate::config::SinkContext::default()
+}
+
 /// Builds the sink inside the compliance wrapper, after it resets the metrics registry, so handles
-/// registered at build time (`SinkContext::bytes_sent`) are not wiped. Pass an unstarted `async`
-/// block that creates the `SinkContext` and returns the result of `build`, not an already built sink.
+/// registered at build time (`SinkContext::bytes_sent`) are not wiped. Pass the unstarted build,
+/// `sink_context().then(|cx| config.build(cx))`, not an already built sink.
 pub async fn build_run_and_assert_sink_compliance<B, S, I>(build: B, events: S, tags: &[&str])
 where
     B: Future<Output = crate::Result<(VectorSink, Healthcheck)>>,

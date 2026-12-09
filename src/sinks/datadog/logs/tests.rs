@@ -6,7 +6,7 @@ use bytes::Bytes;
 use chrono::Utc;
 use futures::{
     channel::mpsc::{Receiver, TryRecvError},
-    StreamExt,
+    FutureExt, StreamExt,
 };
 use http::request::Parts;
 use indoc::indoc;
@@ -25,7 +25,8 @@ use crate::{
     test_util::{
         components::{
             build_run_and_assert_data_volume_sink_compliance, build_run_and_assert_sink_compliance,
-            run_and_assert_sink_error, COMPONENT_ERROR_TAGS, DATA_VOLUME_SINK_TAGS, SINK_TAGS,
+            run_and_assert_sink_error, sink_context, COMPONENT_ERROR_TAGS, DATA_VOLUME_SINK_TAGS,
+            SINK_TAGS,
         },
         next_addr, random_lines_with_stream,
     },
@@ -87,7 +88,7 @@ async fn start_test_detail(
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink = async { config.build(SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (rx, _trigger, server) = test_server(addr, api_status);
     tokio::spawn(server);
@@ -503,13 +504,12 @@ async fn global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink = async move {
-        let cx = SinkContext {
+    let sink = sink_context().then(|cx| {
+        config.build(SinkContext {
             extra_context,
-            ..SinkContext::default()
-        };
-        config.build(cx).await
-    };
+            ..cx
+        })
+    });
 
     let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
     tokio::spawn(server);
@@ -552,13 +552,12 @@ async fn override_global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink = async move {
-        let cx = SinkContext {
+    let sink = sink_context().then(|cx| {
+        config.build(SinkContext {
             extra_context,
-            ..SinkContext::default()
-        };
-        config.build(cx).await
-    };
+            ..cx
+        })
+    });
 
     let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
     tokio::spawn(server);

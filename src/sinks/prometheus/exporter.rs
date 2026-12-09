@@ -26,10 +26,7 @@ use tower_http::compression::CompressionLayer;
 use tracing::{Instrument, Span};
 use vector_lib::configurable::configurable_component;
 use vector_lib::{
-    internal_event::{
-        CountByteSize, EventsSent, InternalEventHandle as _, Output,
-        Registered,
-    },
+    internal_event::{CountByteSize, EventsSent, InternalEventHandle as _, Output, Registered},
     ByteSizeOf, EstimatedJsonEncodedSizeOf,
 };
 
@@ -624,7 +621,7 @@ mod tests {
         http::HttpClient,
         sinks::prometheus::{distribution_to_agg_histogram, distribution_to_ddsketch},
         test_util::{
-            components::{build_run_and_assert_sink_compliance, SINK_TAGS},
+            components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
             next_addr, random_string, trace_init,
         },
         tls::MaybeTlsSettings,
@@ -918,7 +915,7 @@ mod tests {
 
         let (_, delayed_event) = create_metric_gauge(Some("delayed".to_string()), 123.4);
         let sink_handle = tokio::spawn(build_run_and_assert_sink_compliance(
-            async move { config.build(SinkContext::default()).await },
+            sink_context().then(move |cx| async move { config.build(cx).await }),
             stream::iter(events).chain(stream::once(async move {
                 // Wait a bit to have time to scrape metrics
                 time::sleep(time::Duration::from_millis(500)).await;
@@ -1004,7 +1001,7 @@ mod tests {
 
         let (_, delayed_event) = create_metric_gauge(Some("delayed".to_string()), 123.4);
         let sink_handle = tokio::spawn(build_run_and_assert_sink_compliance(
-            async move { config.build(SinkContext::default()).await },
+            sink_context().then(move |cx| async move { config.build(cx).await }),
             stream::iter(events).chain(stream::once(async move {
                 // Wait a bit to have time to scrape metrics
                 time::sleep(time::Duration::from_millis(500)).await;
@@ -1111,7 +1108,8 @@ mod tests {
             ..Default::default()
         };
 
-        let sink = PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
+        let sink =
+            PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
 
         let m1 = Metric::new(
             "absolute",
@@ -1165,7 +1163,8 @@ mod tests {
         };
         let buckets = config.buckets.clone();
 
-        let sink = PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
+        let sink =
+            PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
 
         // Define a series of incremental distribution updates.
         let base_summary_metric = Metric::new(
@@ -1284,7 +1283,8 @@ mod tests {
             ..Default::default()
         };
 
-        let sink = PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
+        let sink =
+            PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
 
         // Define a series of incremental distribution updates.
         let base_summary_metric = Metric::new(
@@ -1392,7 +1392,8 @@ mod tests {
             ..Default::default()
         };
 
-        let sink = PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
+        let sink =
+            PrometheusExporter::new(config, crate::config::SinkContext::default().bytes_sent);
 
         let base_absolute_gauge_metric = Metric::new(
             "gauge",
@@ -1455,7 +1456,7 @@ mod integration_tests {
     #![allow(clippy::dbg_macro)] // tests
 
     use chrono::Utc;
-    use futures::{future::ready, stream};
+    use futures::{future::ready, stream, FutureExt};
     use serde_json::Value;
     use tokio::{sync::mpsc, time};
     use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -1465,7 +1466,7 @@ mod integration_tests {
         config::ProxyConfig,
         http::HttpClient,
         test_util::{
-            components::{build_run_and_assert_sink_compliance, SINK_TAGS},
+            components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
             trace_init,
         },
     };
@@ -1547,7 +1548,7 @@ mod integration_tests {
         let (_, delayed_event) = tests::create_metric_gauge(Some("delayed".to_string()), 123.4);
 
         build_run_and_assert_sink_compliance(
-            async move { config.build(SinkContext::default()).await },
+            sink_context().then(move |cx| async move { config.build(cx).await }),
             stream::once(ready(event)).chain(stream::once(async move {
                 // Wait a bit for the prometheus server to scrape the metrics
                 time::sleep(time::Duration::from_secs(2)).await;

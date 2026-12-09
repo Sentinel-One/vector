@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use chrono::{DateTime, Duration, Utc};
-use futures::{stream, Future};
+use futures::{stream, Future, FutureExt};
 use vector_lib::encode_logfmt;
 use vector_lib::lookup::{owned_value_path, PathPrefix};
 use vector_lib::{
@@ -22,7 +22,7 @@ use crate::{
     test_util::{
         components::{
             build_run_and_assert_data_volume_sink_compliance, build_run_and_assert_sink_compliance,
-            DATA_VOLUME_SINK_TAGS, SINK_TAGS,
+            sink_context, DATA_VOLUME_SINK_TAGS, SINK_TAGS,
         },
         generate_events_with_stream, generate_lines_with_stream, random_lines,
     },
@@ -62,7 +62,7 @@ fn build_sink(
 
     *test_name = Template::try_from(stream.to_string()).unwrap();
 
-    let sink = async move { config.build(crate::config::SinkContext::default()).await };
+    let sink = sink_context().then(move |cx| async move { config.build(cx).await });
 
     (stream, sink)
 }
@@ -100,7 +100,7 @@ fn build_sink_with_compression(
 
     *test_name = Template::try_from(stream.to_string()).unwrap();
 
-    let sink = async move { config.build(crate::config::SinkContext::default()).await };
+    let sink = sink_context().then(move |cx| async move { config.build(cx).await });
 
     (stream, sink)
 }
@@ -344,7 +344,7 @@ async fn many_streams() {
         "#;
     let config = load_sink::<LokiConfig>(config.as_str()).unwrap();
 
-    let sink = async { config.build(crate::config::SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let generator = move |idx| {
@@ -408,7 +408,7 @@ async fn interpolate_stream_key() {
         Template::try_from(stream.to_string()).unwrap(),
     );
 
-    let sink = async { config.build(crate::config::SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let generator = |idx| {
@@ -459,7 +459,7 @@ async fn many_tenants() {
 
     *test_name = Template::try_from(stream.to_string()).unwrap();
 
-    let sink = async { config.build(crate::config::SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let lines = random_lines(100).take(10).collect::<Vec<_>>();
 
@@ -649,7 +649,7 @@ async fn test_out_of_order_events(
     config.batch.max_events = Some(batch_size);
     config.batch.max_bytes = Some(4_000_000);
 
-    let sink = async { config.build(crate::config::SinkContext::default()).await };
+    let sink = sink_context().then(|cx| config.build(cx));
     build_run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
 
     tokio::time::sleep(tokio::time::Duration::new(1, 0)).await;

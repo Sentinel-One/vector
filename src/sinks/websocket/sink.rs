@@ -12,9 +12,7 @@ use tokio_tungstenite::tungstenite::{error::Error as TungsteniteError, protocol:
 use tokio_util::codec::Encoder as _;
 use vector_lib::{
     emit,
-    internal_event::{
-        CountByteSize, EventsSent, InternalEventHandle as _, Output,
-    },
+    internal_event::{CountByteSize, EventsSent, InternalEventHandle as _, Output},
     EstimatedJsonEncodedSizeOf,
 };
 
@@ -248,7 +246,7 @@ mod tests {
         config::{SinkConfig, SinkContext},
         http::Auth,
         test_util::{
-            components::{build_run_and_assert_sink_compliance, SINK_TAGS},
+            components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
             next_addr, random_lines_with_stream, trace_init, CountReceiver,
         },
         tls::{self, MaybeTlsSettings, TlsConfig, TlsEnableableConfig},
@@ -370,7 +368,7 @@ mod tests {
 
         let (lines, events) = random_lines_with_stream(10, 100, None);
         build_run_and_assert_sink_compliance(
-            async { config.build(SinkContext::default()).await },
+            sink_context().then(|cx| config.build(cx)),
             events,
             &SINK_TAGS,
         )

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use chrono::{TimeZone, Utc};
-use futures::{channel::mpsc::Receiver, stream, StreamExt};
+use futures::{channel::mpsc::Receiver, stream, FutureExt, StreamExt};
 use hyper::StatusCode;
 use indoc::indoc;
 use ordered_float::NotNan;
@@ -20,7 +20,9 @@ use crate::{
     extra_context::ExtraContext,
     sinks::util::test::{build_test_server_status, load_sink},
     test_util::{
-        components::{assert_sink_compliance, build_run_and_assert_sink_compliance, SINK_TAGS},
+        components::{
+            assert_sink_compliance, build_run_and_assert_sink_compliance, sink_context, SINK_TAGS,
+        },
         map_event_batch_stream, next_addr,
     },
 };
@@ -329,13 +331,12 @@ async fn global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink = async move {
-        let cx = SinkContext {
+    let sink = sink_context().then(|cx| {
+        config.build(SinkContext {
             extra_context,
-            ..SinkContext::default()
-        };
-        config.build(cx).await
-    };
+            ..cx
+        })
+    });
 
     let (rx, _trigger, server) = build_test_server_status(addr, StatusCode::OK);
     tokio::spawn(server);
@@ -376,13 +377,12 @@ async fn override_global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let sink = async move {
-        let cx = SinkContext {
+    let sink = sink_context().then(|cx| {
+        config.build(SinkContext {
             extra_context,
-            ..SinkContext::default()
-        };
-        config.build(cx).await
-    };
+            ..cx
+        })
+    });
 
     let (rx, _trigger, server) = build_test_server_status(addr, StatusCode::OK);
     tokio::spawn(server);

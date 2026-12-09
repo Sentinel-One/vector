@@ -1,7 +1,7 @@
 use aws_sdk_elasticsearch::{types::DomainEndpointOptions, Client as EsClient};
 use aws_sdk_firehose::types::ElasticsearchDestinationConfiguration;
 use futures::StreamExt;
-use futures::TryFutureExt;
+use futures::{FutureExt, TryFutureExt};
 use serde_json::{json, Value};
 use tokio::time::{sleep, Duration};
 use vector_lib::codecs::JsonSerializerConfig;
@@ -10,7 +10,7 @@ use vector_lib::lookup::lookup_v2::ConfigValuePath;
 use super::{config::KinesisFirehoseClientBuilder, *};
 use crate::{
     aws::{create_client, AwsAuthentication, ImdsAuthentication, RegionOrEndpoint},
-    config::{ProxyConfig, SinkConfig, SinkContext},
+    config::{ProxyConfig, SinkConfig},
     sinks::{
         elasticsearch::{
             BulkConfig, ElasticsearchAuthConfig, ElasticsearchCommon, ElasticsearchConfig,
@@ -19,7 +19,7 @@ use crate::{
     },
     template::Template,
     test_util::{
-        components::{run_and_assert_sink_compliance, AWS_SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, AWS_SINK_TAGS},
         random_events_with_stream, random_string, wait_for_duration,
     },
 };
@@ -67,13 +67,11 @@ async fn firehose_put_records_without_partition_key() {
 
     let config = KinesisFirehoseSinkConfig { batch, base };
 
-    let cx = SinkContext::default();
-
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (input, events) = random_events_with_stream(100, 100, None);
 
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
 
     // Hard-coded sleeps are bad, but we're waiting on localstack's state to converge.
     sleep(Duration::from_secs(5)).await;
@@ -168,9 +166,7 @@ async fn firehose_put_records_with_partition_key() {
 
     let config = KinesisFirehoseSinkConfig { batch, base };
 
-    let cx = SinkContext::default();
-
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (mut input, events) = random_events_with_stream(100, 100, None);
 
@@ -185,7 +181,7 @@ async fn firehose_put_records_with_partition_key() {
         log.as_mut_log().insert("partition_key", partition_value);
     });
 
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
 
     // Hard-coded sleeps are bad, but we're waiting on localstack's state to converge.
     sleep(Duration::from_secs(5)).await;

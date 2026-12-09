@@ -98,7 +98,7 @@ mod retry_logic_tests {
 #[cfg(test)]
 mod tests {
     use bytes::{BufMut, Bytes, BytesMut};
-    use futures::{channel::mpsc, StreamExt};
+    use futures::{channel::mpsc, FutureExt, StreamExt};
     use http::request::Parts;
     use hyper::Method;
     use prost::Message;
@@ -117,7 +117,8 @@ mod tests {
         test_util::{
             components::{
                 build_run_and_assert_data_volume_sink_compliance,
-                build_run_and_assert_sink_compliance, DATA_VOLUME_SINK_TAGS, HTTP_SINK_TAGS,
+                build_run_and_assert_sink_compliance, sink_context, DATA_VOLUME_SINK_TAGS,
+                HTTP_SINK_TAGS,
             },
             next_addr, random_lines_with_stream,
         },
@@ -144,7 +145,7 @@ mod tests {
         let config = format!(r#"address = "http://{}/""#, in_addr);
         let config: VectorConfig = toml::from_str(&config).unwrap();
 
-        let sink = async { config.build(SinkContext::default()).await };
+        let sink = sink_context().then(|cx| config.build(cx));
         let (rx, trigger, server) = build_test_server_generic(in_addr, move || {
             hyper::Response::builder()
                 .header("grpc-status", "0") // OK
