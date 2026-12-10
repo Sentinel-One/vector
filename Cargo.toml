@@ -103,6 +103,7 @@ members = [
   ".",
   "lib/codecs",
   "lib/observo/azs",
+  "lib/observo/bsp",
   "lib/observo/chkpts",
   "lib/observo/lext",
   "lib/observo/scol",
@@ -234,6 +235,7 @@ wasserglas.workspace = true
 
 # Internal libs
 azs = { path = "lib/observo/azs", optional = true }
+bsp = { path = "lib/observo/bsp", optional = true }
 scol = { path = "lib/observo/scol", optional = true }
 lext = { path = "lib/observo/lext", optional = true }
 lv3 = { path = "lib/observo/lv3", optional = true }
@@ -700,7 +702,7 @@ sources-prometheus-remote-write = ["sinks-prometheus", "sources-utils-http", "ve
 sources-prometheus-pushgateway = ["sinks-prometheus", "sources-utils-http", "vector-lib/prometheus"]
 sources-pulsar = ["dep:apache-avro", "dep:pulsar"]
 sources-redis = ["dep:redis"]
-sources-bsp = ["sources-utils-net", "dep:tonic", "dep:prost", "dep:prost-types", "protobuf-build"]
+sources-bsp = ["sources-utils-net", "dep:bsp"]
 sources-socket = ["sources-utils-net", "tokio-util/net"]
 sources-splunk_hec = ["dep:roaring", "sources-utils-http-encoding"]
 sources-statsd = ["sources-utils-net", "tokio-util/net"]
@@ -1035,6 +1037,7 @@ observo = [
 ]
 observo-test = [
   "observo",
+  "bsp/test-scenarios",
   "scol/test-scenarios",
   "lv3/test-scenarios",
   "ssa/test-scenarios",

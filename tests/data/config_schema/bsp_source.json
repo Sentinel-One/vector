@@ -1,0 +1,853 @@
+{
+  "$schema": "https://json-schema.org/draft/2019-09/schema",
+  "properties": {
+    "capture": {
+      "properties": {
+        "auth": {
+          "properties": {
+            "token": {
+              "oneOf": [
+                {
+                  "properties": {
+                    "type": {
+                      "const": "inline"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "reload_interval": {
+                      "default": 2.0,
+                      "maximum": 9007199254740991.0,
+                      "minimum": -9007199254740991.0,
+                      "type": "number"
+                    },
+                    "type": {
+                      "const": "file"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "type"
+                  ],
+                  "type": "object"
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "required": [
+            "token"
+          ],
+          "type": "object",
+          "unevaluatedProperties": false
+        },
+        "connect_timeout": {
+          "default": 5.0,
+          "maximum": 9007199254740991.0,
+          "minimum": -9007199254740991.0,
+          "type": "number"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "limits": {
+          "default": {
+            "finish_timeout": 30.0,
+            "max_bytes": 2147483648,
+            "max_bytes_per_sec": 10485760,
+            "max_session_bytes": 268435456,
+            "max_sessions": 200
+          },
+          "properties": {
+            "finish_timeout": {
+              "maximum": 9007199254740991.0,
+              "minimum": -9007199254740991.0,
+              "type": "number"
+            },
+            "max_bytes": {
+              "maximum": 9007199254740991.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "max_bytes_per_sec": {
+              "maximum": 9007199254740991.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "max_session_bytes": {
+              "maximum": 9007199254740991.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "max_sessions": {
+              "maximum": 9007199254740991.0,
+              "minimum": 1.0,
+              "type": "integer"
+            }
+          },
+          "type": "object",
+          "unevaluatedProperties": false
+        },
+        "reconnect_backoff": {
+          "default": {
+            "initial": 1.0,
+            "max": 30.0
+          },
+          "properties": {
+            "initial": {
+              "maximum": 9007199254740991.0,
+              "minimum": -9007199254740991.0,
+              "type": "number"
+            },
+            "max": {
+              "maximum": 9007199254740991.0,
+              "minimum": -9007199254740991.0,
+              "type": "number"
+            }
+          },
+          "type": "object",
+          "unevaluatedProperties": false
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "tls": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "allOf": [
+                {
+                  "properties": {
+                    "enabled": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "alpn_protocols": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "ca_file": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                          "type": "string"
+                        }
+                      ],
+                      "unevaluatedProperties": false
+                    },
+                    "crt_file": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                          "type": "string"
+                        }
+                      ],
+                      "unevaluatedProperties": false
+                    },
+                    "key_file": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                          "type": "string"
+                        }
+                      ],
+                      "unevaluatedProperties": false
+                    },
+                    "key_pass": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "server_name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "verify_certificate": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "verify_hostname": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            }
+          ],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": [
+        "auth",
+        "endpoint",
+        "run_id"
+      ],
+      "type": "object",
+      "unevaluatedProperties": false
+    },
+    "input": {
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "connection_limit": {
+                  "maximum": 4294967295.0,
+                  "minimum": 0.0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "handshake_timeout": {
+                  "default": 10.0,
+                  "maximum": 9007199254740991.0,
+                  "minimum": -9007199254740991.0,
+                  "type": "number"
+                },
+                "keepalive": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "properties": {
+                        "time_secs": {
+                          "maximum": 9007199254740991.0,
+                          "minimum": 0.0,
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                },
+                "max_chunk_bytes": {
+                  "default": 1048576,
+                  "maximum": 9007199254740991.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "max_connection_duration": {
+                  "default": null,
+                  "maximum": 9007199254740991.0,
+                  "minimum": -9007199254740991.0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "permit_origin": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                },
+                "receive_buffer_bytes": {
+                  "maximum": 9007199254740991.0,
+                  "minimum": 0.0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "shutdown_timeout": {
+                  "default": 30.0,
+                  "maximum": 9007199254740991.0,
+                  "minimum": -9007199254740991.0,
+                  "type": "number"
+                },
+                "tls": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "properties": {
+                            "client_metadata_key": {
+                              "oneOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "type": "string"
+                                }
+                              ],
+                              "unevaluatedProperties": false
+                            }
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "allOf": [
+                            {
+                              "properties": {
+                                "enabled": {
+                                  "type": [
+                                    "boolean",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "properties": {
+                                "alpn_protocols": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": [
+                                    "array",
+                                    "null"
+                                  ]
+                                },
+                                "ca_file": {
+                                  "oneOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                                      "type": "string"
+                                    }
+                                  ],
+                                  "unevaluatedProperties": false
+                                },
+                                "crt_file": {
+                                  "oneOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                                      "type": "string"
+                                    }
+                                  ],
+                                  "unevaluatedProperties": false
+                                },
+                                "key_file": {
+                                  "oneOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                                      "type": "string"
+                                    }
+                                  ],
+                                  "unevaluatedProperties": false
+                                },
+                                "key_pass": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "server_name": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "verify_certificate": {
+                                  "type": [
+                                    "boolean",
+                                    "null"
+                                  ]
+                                },
+                                "verify_hostname": {
+                                  "type": [
+                                    "boolean",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                },
+                "upstream": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "properties": {
+                        "address": {
+                          "type": "string"
+                        },
+                        "capture": {
+                          "default": {
+                            "buffer_bytes": 4194304,
+                            "sampling": {
+                              "rate": 1.0
+                            }
+                          },
+                          "properties": {
+                            "buffer_bytes": {
+                              "maximum": 9007199254740991.0,
+                              "minimum": 1.0,
+                              "type": "integer"
+                            },
+                            "sampling": {
+                              "default": {
+                                "rate": 1.0
+                              },
+                              "properties": {
+                                "rate": {
+                                  "maximum": 9007199254740991.0,
+                                  "minimum": -9007199254740991.0,
+                                  "type": "number"
+                                }
+                              },
+                              "type": "object",
+                              "unevaluatedProperties": false
+                            }
+                          },
+                          "type": "object",
+                          "unevaluatedProperties": false
+                        },
+                        "connect_timeout": {
+                          "default": 5.0,
+                          "maximum": 9007199254740991.0,
+                          "minimum": -9007199254740991.0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "address"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                }
+              },
+              "required": [
+                "address"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "const": "tcp"
+                }
+              },
+              "required": [
+                "mode"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "max_length": {
+                  "default": 65535,
+                  "maximum": 9007199254740991.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "permit_origin": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                },
+                "receive_buffer_bytes": {
+                  "maximum": 9007199254740991.0,
+                  "minimum": 0.0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "session_idle_timeout": {
+                  "default": 60.0,
+                  "maximum": 9007199254740991.0,
+                  "minimum": -9007199254740991.0,
+                  "type": "number"
+                },
+                "upstream": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "properties": {
+                        "address": {
+                          "type": "string"
+                        },
+                        "capture": {
+                          "default": {
+                            "buffer_bytes": 4194304,
+                            "sampling": {
+                              "rate": 1.0
+                            }
+                          },
+                          "properties": {
+                            "buffer_bytes": {
+                              "maximum": 9007199254740991.0,
+                              "minimum": 1.0,
+                              "type": "integer"
+                            },
+                            "sampling": {
+                              "default": {
+                                "rate": 1.0
+                              },
+                              "properties": {
+                                "rate": {
+                                  "maximum": 9007199254740991.0,
+                                  "minimum": -9007199254740991.0,
+                                  "type": "number"
+                                }
+                              },
+                              "type": "object",
+                              "unevaluatedProperties": false
+                            }
+                          },
+                          "type": "object",
+                          "unevaluatedProperties": false
+                        },
+                        "max_peers": {
+                          "default": 16384,
+                          "maximum": 9007199254740991.0,
+                          "minimum": 1.0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "address"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                }
+              },
+              "required": [
+                "address"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "const": "udp"
+                }
+              },
+              "required": [
+                "mode"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "properties": {
+                "connection_limit": {
+                  "maximum": 4294967295.0,
+                  "minimum": 0.0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "max_chunk_bytes": {
+                  "default": 1048576,
+                  "maximum": 9007199254740991.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "path": {
+                  "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                  "type": "string"
+                },
+                "shutdown_timeout": {
+                  "default": 30.0,
+                  "maximum": 9007199254740991.0,
+                  "minimum": -9007199254740991.0,
+                  "type": "number"
+                },
+                "socket_file_mode": {
+                  "maximum": 4294967295.0,
+                  "minimum": 0.0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "upstream": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "properties": {
+                        "capture": {
+                          "default": {
+                            "buffer_bytes": 4194304,
+                            "sampling": {
+                              "rate": 1.0
+                            }
+                          },
+                          "properties": {
+                            "buffer_bytes": {
+                              "maximum": 9007199254740991.0,
+                              "minimum": 1.0,
+                              "type": "integer"
+                            },
+                            "sampling": {
+                              "default": {
+                                "rate": 1.0
+                              },
+                              "properties": {
+                                "rate": {
+                                  "maximum": 9007199254740991.0,
+                                  "minimum": -9007199254740991.0,
+                                  "type": "number"
+                                }
+                              },
+                              "type": "object",
+                              "unevaluatedProperties": false
+                            }
+                          },
+                          "type": "object",
+                          "unevaluatedProperties": false
+                        },
+                        "connect_timeout": {
+                          "default": 5.0,
+                          "maximum": 9007199254740991.0,
+                          "minimum": -9007199254740991.0,
+                          "type": "number"
+                        },
+                        "path": {
+                          "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "path"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "const": "unix_stream"
+                }
+              },
+              "required": [
+                "mode"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "properties": {
+                "max_length": {
+                  "default": 65535,
+                  "maximum": 9007199254740991.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "path": {
+                  "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                  "type": "string"
+                },
+                "session_idle_timeout": {
+                  "default": 60.0,
+                  "maximum": 9007199254740991.0,
+                  "minimum": -9007199254740991.0,
+                  "type": "number"
+                },
+                "socket_file_mode": {
+                  "maximum": 4294967295.0,
+                  "minimum": 0.0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "upstream": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "properties": {
+                        "capture": {
+                          "default": {
+                            "buffer_bytes": 4194304,
+                            "sampling": {
+                              "rate": 1.0
+                            }
+                          },
+                          "properties": {
+                            "buffer_bytes": {
+                              "maximum": 9007199254740991.0,
+                              "minimum": 1.0,
+                              "type": "integer"
+                            },
+                            "sampling": {
+                              "default": {
+                                "rate": 1.0
+                              },
+                              "properties": {
+                                "rate": {
+                                  "maximum": 9007199254740991.0,
+                                  "minimum": -9007199254740991.0,
+                                  "type": "number"
+                                }
+                              },
+                              "type": "object",
+                              "unevaluatedProperties": false
+                            }
+                          },
+                          "type": "object",
+                          "unevaluatedProperties": false
+                        },
+                        "max_peers": {
+                          "default": 16384,
+                          "maximum": 9007199254740991.0,
+                          "minimum": 1.0,
+                          "type": "integer"
+                        },
+                        "path": {
+                          "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "path"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "const": "unix_datagram"
+                }
+              },
+              "required": [
+                "mode"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  },
+  "required": [
+    "capture",
+    "input"
+  ],
+  "type": "object",
+  "unevaluatedProperties": false
+}

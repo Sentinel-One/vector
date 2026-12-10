@@ -2128,6 +2128,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsp"
+version = "0.1.0"
+dependencies = [
+ "bsp",
+ "bytes 1.9.0",
+ "futures 0.3.31",
+ "http 0.2.9",
+ "hyper 0.14.28",
+ "hyper-openssl 0.9.2",
+ "inventory",
+ "ipnet",
+ "listenfd",
+ "metrics",
+ "metrics-tracing-context",
+ "prost 0.12.6",
+ "prost-build 0.12.6",
+ "prost-types 0.12.6",
+ "rand 0.8.6",
+ "serde",
+ "serde_json",
+ "serde_with",
+ "serde_yaml 0.9.34+deprecated",
+ "tokio",
+ "tokio-stream",
+ "toml",
+ "tonic 0.11.0",
+ "tonic-build 0.11.0",
+ "tower",
+ "tracing 0.1.41",
+ "tracing-subscriber",
+ "tracing-test",
+ "uuid",
+ "vector-common",
+ "vector-config",
+ "vector-lib",
+]
+
+[[package]]
 name = "bstr"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13344,6 +13382,7 @@ dependencies = [
  "base64 0.22.1",
  "bloomy",
  "bollard",
+ "bsp",
  "bstr 1.11.0",
  "bytes 1.9.0",
  "bytesize",
@@ -13702,6 +13741,7 @@ dependencies = [
  "ipnet",
  "itertools 0.14.0",
  "jsonwebtoken",
+ "listenfd",
  "metrics",
  "metrics-tracing-context",
  "metrics-util 0.18.0",

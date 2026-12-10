@@ -98,7 +98,7 @@ Observo crates do not register components with `inventory` themselves. They expo
 
 ### Observo Feature Flags
 
-- `observo` — aggregates all Observo features (lext, scol, lv3, chkpts, stcp, wef, vrl, gcs, azs, ssa)
+- `observo` — aggregates all Observo features (bsp, lext, scol, lv3, chkpts, stcp, wef, vrl, gcs, azs, ssa)
 - `observo-test` — enables test-scenario features for scol, lv3, ssa
 - `observo-lext`, `observo-lv3`, `observo-chkpts`, `observo-ssa` — individual feature flags
 
@@ -119,6 +119,7 @@ Adding `use crate::sources::scol` (or any Observo-touching path) without a `#[cf
 | Crate   | Purpose |
 |---------|---------|
 | azs     | Azure Storage sink |
+| bsp     | Beam-splitter source (traffic capture for source tests) |
 | chkpts  | Checkpointing / state |
 | gcs     | GCS source/sink |
 | lext    | Lua extensions |
