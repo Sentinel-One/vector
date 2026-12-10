@@ -144,7 +144,7 @@ impl From<SocketListenAddr> for String {
                 if fd == 0 {
                     "systemd".to_owned()
                 } else {
-                    format!("systemd#{}", fd)
+                    format!("systemd#{}", fd + 1)
                 }
             }
         }
@@ -194,5 +194,18 @@ mod test {
         // typo
         let test: Result<Config, toml::de::Error> = toml::from_str(r#"addr="system""#);
         assert!(test.is_err());
+    }
+
+    #[test]
+    fn systemd_fd_serializes_one_based_and_parses_back_to_same_fd() {
+        assert_eq!(String::from(SocketListenAddr::SystemdFd(0)), "systemd");
+        assert_eq!(String::from(SocketListenAddr::SystemdFd(2)), "systemd#3");
+        for fd in [0, 1, 2] {
+            let addr = SocketListenAddr::SystemdFd(fd);
+            assert_eq!(
+                SocketListenAddr::try_from(String::from(addr)).unwrap(),
+                addr
+            );
+        }
     }
 }
