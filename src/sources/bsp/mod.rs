@@ -147,7 +147,7 @@ input:
                 r#"
 input:
   mode: tcp
-  address: systemd
+  address: systemd#3
   keepalive:
     time_secs: 30
   tls:
@@ -321,7 +321,7 @@ input:
             serde_json::json!({
                 "input": {
                     "mode": "tcp",
-                    "address": "systemd",
+                    "address": "systemd#3",
                     "keepalive": { "time_secs": 30 },
                     "tls": {
                         "client_metadata_key": null,
