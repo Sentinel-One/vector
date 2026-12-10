@@ -1,0 +1,372 @@
+{
+  "$schema": "https://json-schema.org/draft/2019-09/schema",
+  "properties": {
+    "acknowledgements": {
+      "default": {
+        "enabled": null
+      },
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object",
+      "unevaluatedProperties": false
+    },
+    "address": {
+      "format": "uri",
+      "type": "string"
+    },
+    "auth": {
+      "default": null,
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "properties": {
+            "token": {
+              "oneOf": [
+                {
+                  "properties": {
+                    "type": {
+                      "const": "inline"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "reload_interval": {
+                      "default": 2.0,
+                      "maximum": 9007199254740991.0,
+                      "minimum": -9007199254740991.0,
+                      "type": "number"
+                    },
+                    "type": {
+                      "const": "file"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "type"
+                  ],
+                  "type": "object"
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "required": [
+            "token"
+          ],
+          "type": "object"
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "batch": {
+      "default": {
+        "max_bytes": null,
+        "max_events": null,
+        "timeout_secs": null
+      },
+      "properties": {
+        "max_bytes": {
+          "default": null,
+          "maximum": 9007199254740991.0,
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_events": {
+          "default": 1000,
+          "maximum": 9007199254740991.0,
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeout_secs": {
+          "default": 1.0,
+          "maximum": 9007199254740991.0,
+          "minimum": -9007199254740991.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object",
+      "unevaluatedProperties": false
+    },
+    "compression": {
+      "default": false,
+      "type": "boolean"
+    },
+    "request": {
+      "default": {
+        "adaptive_concurrency": {
+          "decrease_ratio": 0.9,
+          "ewma_alpha": 0.4,
+          "initial_concurrency": 1,
+          "max_concurrency_limit": 200,
+          "rtt_deviation_scale": 2.5
+        },
+        "rate_limit_duration_secs": 1,
+        "rate_limit_num": 9223372036854775807,
+        "retry_attempts": 9223372036854775807,
+        "retry_initial_backoff_secs": 1,
+        "retry_jitter_mode": "Full",
+        "retry_max_duration_secs": 30,
+        "timeout_secs": 60
+      },
+      "properties": {
+        "adaptive_concurrency": {
+          "default": {
+            "decrease_ratio": 0.9,
+            "ewma_alpha": 0.4,
+            "initial_concurrency": 1,
+            "max_concurrency_limit": 200,
+            "rtt_deviation_scale": 2.5
+          },
+          "properties": {
+            "decrease_ratio": {
+              "default": 0.9,
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "ewma_alpha": {
+              "default": 0.4,
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "initial_concurrency": {
+              "default": 1,
+              "maximum": 9007199254740991.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "max_concurrency_limit": {
+              "default": 200,
+              "maximum": 9007199254740991.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "rtt_deviation_scale": {
+              "default": 2.5,
+              "maximum": 9007199254740991.0,
+              "minimum": 0.0,
+              "type": "number"
+            }
+          },
+          "type": "object",
+          "unevaluatedProperties": false
+        },
+        "concurrency": {
+          "default": "adaptive",
+          "oneOf": [
+            {
+              "const": "none"
+            },
+            {
+              "const": "adaptive"
+            },
+            {
+              "maximum": 9007199254740991.0,
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          ],
+          "unevaluatedProperties": false
+        },
+        "rate_limit_duration_secs": {
+          "default": 1,
+          "maximum": 9007199254740991.0,
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "rate_limit_num": {
+          "default": 9223372036854775807,
+          "maximum": 9007199254740991.0,
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "retry_attempts": {
+          "default": 9223372036854775807,
+          "maximum": 9007199254740991.0,
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "retry_initial_backoff_secs": {
+          "default": 1,
+          "maximum": 9007199254740991.0,
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "retry_jitter_mode": {
+          "default": "Full",
+          "oneOf": [
+            {
+              "const": "None"
+            },
+            {
+              "const": "Full"
+            }
+          ],
+          "unevaluatedProperties": false
+        },
+        "retry_max_duration_secs": {
+          "default": 30,
+          "maximum": 9007199254740991.0,
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "timeout_secs": {
+          "default": 60,
+          "maximum": 9007199254740991.0,
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "type": "object",
+      "unevaluatedProperties": false
+    },
+    "tls": {
+      "default": null,
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "allOf": [
+            {
+              "properties": {
+                "enabled": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            {
+              "properties": {
+                "alpn_protocols": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "ca_file": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                      "type": "string"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                },
+                "crt_file": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                      "type": "string"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                },
+                "key_file": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                      "type": "string"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                },
+                "key_pass": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "server_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "verify_certificate": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "verify_hostname": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "version": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "oneOf": [
+            {
+              "const": "2"
+            }
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  },
+  "required": [
+    "address"
+  ],
+  "type": "object",
+  "unevaluatedProperties": false
+}

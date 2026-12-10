@@ -14,6 +14,7 @@ use hyper_openssl::HttpsConnector;
 use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::body::BoxBody;
+use tonic::metadata::{Ascii, MetadataValue};
 use tower::Service;
 use tracing::Instrument;
 
@@ -153,7 +154,7 @@ impl RateLimit {
 /// Capture client shared by every session of one BSP instance.
 pub(super) struct Capture {
     client: BeamClient<BeamSvc>,
-    auth: AuthState,
+    auth: AuthState<MetadataValue<Ascii>>,
     run_id: String,
     instance_id: String,
     mode: Mode,
@@ -286,7 +287,7 @@ impl Capture {
         }
     }
 
-    fn bearer(&self) -> Result<tonic::metadata::MetadataValue<tonic::metadata::Ascii>, String> {
+    fn bearer(&self) -> Result<MetadataValue<Ascii>, String> {
         self.auth.bearer_token()
     }
 

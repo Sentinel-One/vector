@@ -332,7 +332,6 @@ prost-types = { workspace = true, optional = true }
 # GCP
 goauth = { version = "0.14.0", optional = true }
 smpl_jwt = { version = "0.8.0", default-features = false, optional = true }
-jsonwebtoken = { workspace = true, optional = true }
 object_store = { workspace = true, optional = true }
 
 # AMQP
@@ -724,7 +723,7 @@ sources-wef = ["dep:wef"]
 sources-windows_event_log = ["dep:windows", "dep:quick-xml", "dep:governor"]
 sources-windows_event_log-integration-tests = ["sources-windows_event_log"]
 
-sources-vector = ["dep:prost", "dep:tonic", "dep:jsonwebtoken", "dep:arc-swap", "protobuf-build"]
+sources-vector = ["dep:prost", "dep:tonic", "protobuf-build"]
 
 # Transforms
 transforms = ["transforms-logs", "transforms-metrics"]

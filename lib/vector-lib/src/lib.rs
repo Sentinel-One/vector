@@ -20,7 +20,7 @@ pub use vector_core::test_util;
 #[cfg(feature = "test")]
 pub use vector_core::{assert_downcast_matches, inet_test_util, log_event};
 pub use vector_core::{
-    buckets, default_data_dir, emit, event, fanout, http, ipallowlist, metric_tags, metrics,
+    buckets, default_data_dir, emit, event, fanout, http, ipallowlist, jwt_auth, metric_tags, metrics,
     partition, predicate, quantiles, register, samples, schema, sender, serde, sink, source, tcp,
     tls, transform, EstimatedJsonEncodedSizeOf,
 };

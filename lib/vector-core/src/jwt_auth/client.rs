@@ -1,8 +1,10 @@
+use std::fmt::Display;
+use std::str::FromStr;
 use std::time::Duration;
 
 use serde_with::serde_as;
-use vector_lib::configurable::configurable_component;
-use vector_lib::sensitive_string::SensitiveString;
+use vector_config::configurable_component;
+use vector_common::sensitive_string::SensitiveString;
 
 const fn default_reload_interval() -> Duration {
     Duration::from_secs(2)
@@ -57,51 +59,50 @@ pub enum AuthTokenConfig {
     },
 }
 
-/// Pre-parsed auth state built once at sink construction time.
+/// Pre-parsed auth state built once at client construction time.
 ///
-/// For inline tokens the `Authorization` header value is pre-formatted into a
-/// `MetadataValue` so the hot request path pays no allocation or parse cost.
-#[cfg(any(feature = "sinks-vector", feature = "sources-bsp"))]
+/// `V` is the transport's header value type, parsed from `"Bearer <token>"`:
+/// `tonic::metadata::MetadataValue<Ascii>` for gRPC, `http::HeaderValue` for HTTP.
+/// Inline tokens are parsed once here, so the hot request path pays no allocation or
+/// parse cost.
 #[derive(Debug)]
-pub struct AuthState {
-    token: AuthToken,
+pub struct AuthState<V> {
+    token: AuthToken<V>,
 }
 
-#[cfg(any(feature = "sinks-vector", feature = "sources-bsp"))]
 #[derive(Debug)]
-pub enum AuthToken {
-    /// Fully-formatted `"Bearer <value>"` ready to insert into gRPC metadata.
-    Static(tonic::metadata::MetadataValue<tonic::metadata::Ascii>),
+pub enum AuthToken<V> {
+    /// Fully-formatted `"Bearer <value>"` ready to insert into request headers or metadata.
+    Static(V),
     /// Token file re-read at most every `reload_interval` (K8s secret rotation).
-    File(FileToken),
+    File(FileToken<V>),
 }
 
-#[cfg(any(feature = "sinks-vector", feature = "sources-bsp"))]
 #[derive(Debug)]
-pub struct FileToken {
+pub struct FileToken<V> {
     path: String,
     reload_interval: Duration,
     /// The last read and when it happened, locked only to copy it out. Failed reads are
     /// kept too, so a missing file costs one filesystem call per interval rather than
     /// one per request.
-    last_read: std::sync::Mutex<Option<LastRead>>,
+    last_read: std::sync::Mutex<Option<LastRead<V>>>,
     /// Held by the one caller re-reading the file. Others serve `last_read` meanwhile
     /// instead of waiting.
     reloading: std::sync::Mutex<()>,
 }
 
-#[cfg(any(feature = "sinks-vector", feature = "sources-bsp"))]
 #[derive(Clone, Debug)]
-struct LastRead {
+struct LastRead<V> {
     at: std::time::Instant,
-    read: TokenRead,
+    read: TokenRead<V>,
 }
 
-#[cfg(any(feature = "sinks-vector", feature = "sources-bsp"))]
-type TokenRead = Result<tonic::metadata::MetadataValue<tonic::metadata::Ascii>, String>;
+type TokenRead<V> = Result<V, String>;
 
-#[cfg(any(feature = "sinks-vector", feature = "sources-bsp"))]
-impl FileToken {
+impl<V: FromStr + Clone> FileToken<V>
+where
+    V::Err: Display,
+{
     const fn new(path: String, reload_interval: Duration) -> Self {
         Self {
             path,
@@ -111,20 +112,20 @@ impl FileToken {
         }
     }
 
-    fn last(&self) -> Option<LastRead> {
+    fn last(&self) -> Option<LastRead<V>> {
         self.last_read
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
-    fn fresh(&self) -> Option<TokenRead> {
+    fn fresh(&self) -> Option<TokenRead<V>> {
         self.last()
             .filter(|last| last.at.elapsed() < self.reload_interval)
             .map(|last| last.read)
     }
 
-    fn bearer_token(&self) -> TokenRead {
+    fn bearer_token(&self) -> TokenRead<V> {
         match self.fresh() {
             Some(read) => read,
             None => match self.reloading.try_lock() {
@@ -134,16 +135,15 @@ impl FileToken {
                     self.reload()
                 }
                 Err(std::sync::TryLockError::WouldBlock) => {
-                    match self.last() {
-                        Some(stale) => stale.read,
+                    if let Some(stale) = self.last() {
+                        stale.read
+                    } else {
                         // Nothing to serve yet: wait for the read in progress.
-                        None => {
-                            let _reloading = self
-                                .reloading
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            self.reload()
-                        }
+                        let _reloading = self
+                            .reloading
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        self.reload()
                     }
                 }
             },
@@ -151,7 +151,7 @@ impl FileToken {
     }
 
     /// Called with `reloading` held.
-    fn reload(&self) -> TokenRead {
+    fn reload(&self) -> TokenRead<V> {
         // Another caller may have finished a read while this one waited for the lock.
         self.fresh().unwrap_or_else(|| {
             let read = self.read();
@@ -166,22 +166,26 @@ impl FileToken {
         })
     }
 
-    fn read(&self) -> TokenRead {
+    fn read(&self) -> TokenRead<V> {
         let raw = std::fs::read_to_string(&self.path)
             .map_err(|err| format!("failed to read token file '{}': {err}", self.path))?;
         let token = raw.trim();
         format!("Bearer {token}")
-            .parse::<tonic::metadata::MetadataValue<_>>()
+            .parse::<V>()
             .map_err(|err| format!("token file contains invalid characters: {err}"))
     }
 }
 
-#[cfg(any(feature = "sinks-vector", feature = "sources-bsp"))]
-impl AuthState {
+impl<V: FromStr + Clone> AuthState<V>
+where
+    V::Err: Display,
+{
     /// Builds an `AuthState` from an [`AuthTokenConfig`].
     ///
-    /// For inline tokens the value is parsed into [`tonic::metadata::MetadataValue`]
+    /// For inline tokens the value is parsed into `V`
     /// here — once at construction — so the hot request path has no parse work to do.
+    ///
+    /// # Errors
     ///
     /// Returns a `&'static str` error message on failure; the caller is responsible
     /// for converting it to the appropriate error type.
@@ -190,7 +194,7 @@ impl AuthState {
             AuthTokenConfig::Inline { value } => {
                 let header = format!("Bearer {}", value.inner())
                     .parse()
-                    .map_err(|_| "auth token (inline) contains characters invalid for gRPC metadata")?;
+                    .map_err(|_| "auth token (inline) contains characters invalid for a header value")?;
                 AuthToken::Static(header)
             }
             AuthTokenConfig::File {
@@ -202,18 +206,18 @@ impl AuthState {
         Ok(Self { token })
     }
 
-    /// Returns the current bearer token as a gRPC `MetadataValue`.
+    /// Returns the current bearer token as `V`.
     ///
     /// For [`AuthToken::Static`] this is a cheap clone of the pre-built value.
     /// For [`AuthToken::File`] the token file is re-read once `reload_interval` has
     /// passed since the last read, so that a rotated Kubernetes secret is picked up
     /// without restarting the agent.
     ///
+    /// # Errors
+    ///
     /// Returns an error message string on failure; the caller is responsible for
     /// converting it to the appropriate error type.
-    pub fn bearer_token(
-        &self,
-    ) -> Result<tonic::metadata::MetadataValue<tonic::metadata::Ascii>, String> {
+    pub fn bearer_token(&self) -> Result<V, String> {
         match &self.token {
             AuthToken::Static(value) => Ok(value.clone()),
             AuthToken::File(file) => file.bearer_token(),
@@ -221,11 +225,15 @@ impl AuthState {
     }
 }
 
-#[cfg(all(test, feature = "sinks-vector"))]
+#[cfg(test)]
 mod tests {
     use std::io::Write;
 
     use super::*;
+
+    type Grpc = tonic::metadata::MetadataValue<tonic::metadata::Ascii>;
+    type AuthState = super::AuthState<Grpc>;
+    type FileToken = super::FileToken<Grpc>;
 
     // -- from_config --
 

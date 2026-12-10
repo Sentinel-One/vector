@@ -39,6 +39,68 @@ mod test {
     fn generate_config() {
         crate::test_util::test_generate_config::<super::VectorConfig>();
     }
+
+    #[test]
+    fn generated_config_schema_unchanged_from_snapshot() {
+        crate::test_util::config_schema::assert_config_schema_snapshot::<super::VectorConfig>(
+            "tests/data/config_schema/vector_sink.json",
+        );
+    }
+
+    /// Each case is `(yaml_auth_block, expected_auth_json)`. The expected JSON is also fed back
+    /// in as JSON and TOML configs, so all three formats must keep accepting the same shape.
+    #[test]
+    fn auth_config_yaml_toml_json_shapes_round_trip_unchanged() {
+        let cases = [
+            (
+                "token:\n    type: inline\n    value: s3cr3t",
+                serde_json::json!({ "token": { "type": "inline", "value": "s3cr3t" } }),
+            ),
+            (
+                "token:\n    type: file\n    path: /var/run/secrets/vector/token",
+                serde_json::json!({
+                    "token": {
+                        "type": "file",
+                        "path": "/var/run/secrets/vector/token",
+                        "reload_interval": 2.0
+                    }
+                }),
+            ),
+            (
+                "token:\n    type: file\n    path: /t\n    reload_interval: 0.5",
+                serde_json::json!({
+                    "token": { "type": "file", "path": "/t", "reload_interval": 0.5 }
+                }),
+            ),
+            (
+                "token:\n    type: file\n    path: /t\n    reload_interval_secs: 30",
+                serde_json::json!({
+                    "token": { "type": "file", "path": "/t", "reload_interval": 30.0 }
+                }),
+            ),
+        ];
+
+        for (yaml_auth, expected) in cases {
+            let from_yaml: super::VectorConfig = serde_yaml::from_str(&format!(
+                "address: http://127.0.0.1:6000\nauth:\n  {yaml_auth}"
+            ))
+            .unwrap_or_else(|error| panic!("YAML rejected ({error}):\n{yaml_auth}"));
+            let from_json: super::VectorConfig = serde_json::from_value(
+                serde_json::json!({ "address": "http://127.0.0.1:6000", "auth": expected }),
+            )
+            .unwrap_or_else(|error| panic!("JSON rejected ({error}):\n{expected}"));
+            let toml_config = toml::to_string(
+                &serde_json::json!({ "address": "http://127.0.0.1:6000", "auth": expected }),
+            )
+            .unwrap();
+            let from_toml: super::VectorConfig = toml::from_str(&toml_config)
+                .unwrap_or_else(|error| panic!("TOML rejected ({error}):\n{toml_config}"));
+
+            assert_eq!(serde_json::to_value(&from_yaml.auth).unwrap(), expected);
+            assert_eq!(serde_json::to_value(&from_json.auth).unwrap(), expected);
+            assert_eq!(serde_json::to_value(&from_toml.auth).unwrap(), expected);
+        }
+    }
 }
 
 #[cfg(test)]

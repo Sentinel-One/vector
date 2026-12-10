@@ -13395,7 +13395,6 @@ dependencies = [
  "inventory",
  "ipnet",
  "itertools 0.14.0",
- "jsonwebtoken",
  "k8s-openapi 0.22.0",
  "kube",
  "lapin",
@@ -13674,6 +13673,7 @@ dependencies = [
 name = "vector-core"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "async-trait",
  "base64 0.22.1",
  "bitmask-enum",
@@ -13700,6 +13700,8 @@ dependencies = [
  "hyper-proxy",
  "indexmap 2.7.0",
  "ipnet",
+ "itertools 0.14.0",
+ "jsonwebtoken",
  "metrics",
  "metrics-tracing-context",
  "metrics-util 0.18.0",
@@ -13748,6 +13750,7 @@ dependencies = [
  "tower-http 0.4.4",
  "tracing 0.1.41",
  "tracing-subscriber",
+ "tracing-test",
  "url",
  "urlencoding",
  "uuid",
@@ -13758,6 +13761,7 @@ dependencies = [
  "vector-core",
  "vector-lookup",
  "vrl",
+ "wiremock",
  "zstd 0.13.2",
 ]
 

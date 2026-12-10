@@ -110,6 +110,7 @@ macro_rules! register {
 }
 
 pub mod http;
+pub mod jwt_auth;
 pub use vector_common::internal_event;
 pub mod chkpts;
 pub mod sender;

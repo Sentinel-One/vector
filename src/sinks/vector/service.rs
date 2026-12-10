@@ -7,7 +7,11 @@ use hyper::client::HttpConnector;
 use hyper_openssl::HttpsConnector;
 use hyper_proxy::ProxyConnector;
 use prost::Message;
-use tonic::{body::BoxBody, IntoRequest};
+use tonic::{
+    body::BoxBody,
+    metadata::{Ascii, MetadataValue},
+    IntoRequest,
+};
 use tower::Service;
 use tracing::warn;
 use vector_lib::request_metadata::{GroupedCountByteSize, MetaDescriptive, RequestMetadata};
@@ -27,7 +31,7 @@ pub struct VectorService {
     pub client: proto_vector::Client<HyperSvc>,
     pub protocol: String,
     pub endpoint: String,
-    auth: Option<Arc<AuthState>>,
+    auth: Option<Arc<AuthState<MetadataValue<Ascii>>>>,
 }
 
 pub struct VectorResponse {
@@ -103,7 +107,7 @@ impl VectorService {
     /// Pre-parsed auth state, if any. Used by the healthcheck path to inject
     /// the same `authorization` header that `Service::call` injects for
     /// `push_events`.
-    pub(super) fn auth(&self) -> Option<&Arc<AuthState>> {
+    pub(super) fn auth(&self) -> Option<&Arc<AuthState<MetadataValue<Ascii>>>> {
         self.auth.as_ref()
     }
 }

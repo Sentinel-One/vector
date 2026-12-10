@@ -11,6 +11,9 @@
 // module (as `inet_test_util` above it is) if that becomes a concern.
 #![allow(clippy::disallowed_types)]
 
+#[cfg(any(test, feature = "test"))]
+pub mod jwt_auth;
+
 use std::{
     collections::HashMap,
     convert::Infallible,
