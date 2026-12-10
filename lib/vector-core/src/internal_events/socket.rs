@@ -1,8 +1,8 @@
 use metrics::{counter, histogram};
-use vector_lib::internal_event::{ComponentEventsDropped, InternalEvent, UNINTENTIONAL};
-use vector_lib::{
-    internal_event::{error_stage, error_type},
-    json_size::JsonSize,
+use vector_common::json_size::JsonSize;
+
+use crate::internal_event::{
+    error_stage, error_type, ComponentEventsDropped, InternalEvent, UNINTENTIONAL,
 };
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -29,6 +29,7 @@ pub struct SocketBytesReceived {
 }
 
 impl InternalEvent for SocketBytesReceived {
+    #[allow(clippy::cast_precision_loss)]
     fn emit(self) {
         let protocol = self.mode.as_str();
         trace!(
@@ -53,6 +54,7 @@ pub struct SocketEventsReceived {
 }
 
 impl InternalEvent for SocketEventsReceived {
+    #[allow(clippy::cast_precision_loss)]
     fn emit(self) {
         let mode = self.mode.as_str();
         trace!(
@@ -200,7 +202,7 @@ pub struct IpAllowlistDeniedError<'a> {
     pub peer: &'a dyn std::fmt::Display,
 }
 
-impl<'a> std::fmt::Debug for IpAllowlistDeniedError<'a> {
+impl std::fmt::Debug for IpAllowlistDeniedError<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("IpAllowlistDeniedError")
             .field("peer", &format_args!("{}", self.peer))

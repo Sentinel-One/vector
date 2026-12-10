@@ -1,0 +1,57 @@
+#This file is NOT part of the open-source components licensed under the Mozilla Public License, v. 2.0 (MPL-2.0).
+#Proprietary and Confidential – © 2025 Observo Inc.
+#Unauthorized copying, modification, distribution, or disclosure of this file, via any medium, is strictly prohibited.
+#This file is distributed separately and is not subject to the terms of the MPL-2.0.
+[package]
+name = "bsp"
+version = "0.1.0"
+authors = ["Observo <observo-all@observo.ai>"]
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+bytes.workspace = true
+futures.workspace = true
+http.workspace = true
+hyper.workspace = true
+hyper-openssl.workspace = true
+inventory.workspace = true
+ipnet = { version = "2", default-features = false, features = ["serde", "std"] }
+listenfd = { version = "1.0.1", default-features = false }
+metrics.workspace = true
+prost.workspace = true
+prost-types.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_with.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+toml.workspace = true
+tonic.workspace = true
+tower.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+vector-common = { path = "../../vector-common", default-features = false }
+vector-config = { path = "../../vector-config", default-features = false }
+vector-lib = { path = "../../vector-lib", default-features = false, features = ["sources-utils-net-tcp", "sources-utils-net-udp"] }
+
+[build-dependencies]
+prost-build.workspace = true
+tonic-build.workspace = true
+
+[features]
+default = []
+# Generates the `Beam` server stubs used by the fake control-agent in tests.
+test-server = []
+test-scenarios = ["test-server", "vector-lib/test"]
+
+[dev-dependencies]
+bsp = { path = ".", features = ["test-scenarios"] }
+metrics-tracing-context.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tracing-subscriber = { version = "0.3.19", default-features = false, features = ["registry"] }
+tracing-test = { version = "0.2.5", features = ["no-env-filter"] }

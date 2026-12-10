@@ -29,6 +29,7 @@ hyper-openssl.workspace = true
 hyper-proxy.workspace = true
 itertools.workspace = true
 jsonwebtoken.workspace = true
+listenfd = { version = "1.0.1", default-features = false }
 indexmap.workspace = true
 ipnet = { version = "2", default-features = false, features = ["serde", "std"] }
 lookup = { package = "vector-lookup", path = "../vector-lookup" }

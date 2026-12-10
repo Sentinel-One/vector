@@ -52,7 +52,7 @@ pub mod prometheus {
     pub use prometheus_parser as parser;
 }
 
-pub use vector_common::net;
+pub use vector_core::net;
 pub use vector_common::{get_hostname, AppInfo};
 pub use vector_core::{chkpts, source::Source};
 
