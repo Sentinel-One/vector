@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package observo.sph.v1;
+
+import "opentelemetry/proto/logs/v1/logs.proto";
+import "opentelemetry/proto/metrics/v1/metrics.proto";
+import "opentelemetry/proto/trace/v1/trace.proto";
+
+// A peer health-checks a pipeline by sending only a Close (for a batch id it never sent data for):
+// the reply is a Close when a source holds the token, NOT_FOUND otherwise.
+service Sph {
+  rpc Process(stream Message) returns (stream Message);
+}
+
+message Close {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_DELIVERED = 1;
+    STATUS_ERRORED = 2;
+    STATUS_REJECTED = 3;
+  }
+
+  // Set only on replies.
+  Status status = 1;
+}
+
+message Data {
+  oneof payload {
+    opentelemetry.proto.logs.v1.LogRecord log = 1;
+    opentelemetry.proto.metrics.v1.Metric metric = 2;
+    opentelemetry.proto.trace.v1.Span trace = 3;
+  }
+}
+
+message Message {
+  string batch_id = 1;
+  oneof msg {
+    Data data = 2;
+    Close close = 3;
+  }
+}
