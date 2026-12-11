@@ -4,7 +4,7 @@ use aws_smithy_types::body::SdkBody;
 use bytes::Bytes;
 use chrono::Utc;
 use futures::StreamExt;
-use futures::{future::ready, stream};
+use futures::{future::ready, stream, FutureExt};
 use http::{Request, StatusCode};
 use serde_json::{json, Value};
 use vector_lib::{
@@ -23,8 +23,9 @@ use crate::{
     },
     test_util::{
         components::{
-            run_and_assert_data_volume_sink_compliance, run_and_assert_sink_compliance,
-            run_and_assert_sink_error, COMPONENT_ERROR_TAGS, DATA_VOLUME_SINK_TAGS, HTTP_SINK_TAGS,
+            build_run_and_assert_sink_compliance, run_and_assert_data_volume_sink_compliance,
+            run_and_assert_sink_error, sink_context, COMPONENT_ERROR_TAGS, DATA_VOLUME_SINK_TAGS,
+            HTTP_SINK_TAGS,
         },
         random_events_with_stream, random_string, trace_init,
     },
@@ -179,8 +180,7 @@ async fn structures_events_correctly() {
         .expect("Config error");
     let base_url = common.base_url.clone();
 
-    let cx = SinkContext::default();
-    let (sink, _hc) = config.build(cx.clone()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let mut input_event = LogEvent::from("raw log line").with_batch_notifier(&batch);
@@ -195,7 +195,7 @@ async fn structures_events_correctly() {
         .as_str()]
     .clone();
 
-    run_and_assert_sink_compliance(
+    build_run_and_assert_sink_compliance(
         sink,
         stream::once(ready(Event::from(input_event))),
         &HTTP_SINK_TAGS,
@@ -667,7 +667,8 @@ async fn run_insert_tests_with_config(
         }
 
         TestType::Normal => {
-            run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
+            let sink = sink_context().then(|cx| config.build(cx));
+            build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
         }
     }
 
@@ -740,7 +741,7 @@ async fn run_insert_tests_with_multiple_endpoints(config: &ElasticsearchConfig) 
         ElasticsearchMode::Bulk => config.bulk.index.to_string(),
     };
 
-    let (sink, healthcheck) = config
+    let (_, healthcheck) = config
         .build(cx.clone())
         .await
         .expect("Building config failed");
@@ -749,7 +750,8 @@ async fn run_insert_tests_with_multiple_endpoints(config: &ElasticsearchConfig) 
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let (input, events) = random_events_with_stream(100, 100, Some(batch));
-    run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
+    let sink = sink_context().then(|cx| config.build(cx));
+    build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
 
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 

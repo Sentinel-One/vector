@@ -9,7 +9,7 @@ use std::{
 
 use futures::{
     future::{ok, ready},
-    stream,
+    stream, FutureExt,
 };
 use http::StatusCode;
 use serde::Deserialize;
@@ -25,7 +25,7 @@ use crate::{
     config::{log_schema, SinkConfig, SinkContext},
     sinks::util::{BatchConfig, Compression, TowerRequestConfig},
     test_util::{
-        components::{run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         random_string, trace_init,
     },
 };
@@ -64,15 +64,19 @@ async fn insert_events() {
         )
         .await;
 
-    let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (mut input_event, mut receiver) = make_event();
     input_event
         .as_mut_log()
         .insert("items", vec!["item1", "item2"]);
 
-    run_and_assert_sink_compliance(sink, stream::once(ready(input_event.clone())), &SINK_TAGS)
-        .await;
+    build_run_and_assert_sink_compliance(
+        sink,
+        stream::once(ready(input_event.clone())),
+        &SINK_TAGS,
+    )
+    .await;
 
     let output = client.select_all(&table).await;
     assert_eq!(1, output.rows);
@@ -111,13 +115,17 @@ async fn skip_unknown_fields() {
         .create_table(&table, "host String, timestamp String, message String")
         .await;
 
-    let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (mut input_event, mut receiver) = make_event();
     input_event.as_mut_log().insert("unknown", "mysteries");
 
-    run_and_assert_sink_compliance(sink, stream::once(ready(input_event.clone())), &SINK_TAGS)
-        .await;
+    build_run_and_assert_sink_compliance(
+        sink,
+        stream::once(ready(input_event.clone())),
+        &SINK_TAGS,
+    )
+    .await;
 
     let output = client.select_all(&table).await;
     assert_eq!(1, output.rows);
@@ -143,7 +151,8 @@ async fn insert_events_unix_timestamps() {
         endpoint: host.parse().unwrap(),
         table: table.clone().try_into().unwrap(),
         compression: Compression::None,
-        encoding: Transformer::new(None, None, Some(TimestampFormat::Unix)).unwrap(),
+        encoding: Transformer::new(None, None, Some(TimestampFormat::Unix), Default::default())
+            .unwrap(),
         batch,
         request: TowerRequestConfig {
             retry_attempts: 1,
@@ -160,12 +169,16 @@ async fn insert_events_unix_timestamps() {
         )
         .await;
 
-    let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (mut input_event, _receiver) = make_event();
 
-    run_and_assert_sink_compliance(sink, stream::once(ready(input_event.clone())), &SINK_TAGS)
-        .await;
+    build_run_and_assert_sink_compliance(
+        sink,
+        stream::once(ready(input_event.clone())),
+        &SINK_TAGS,
+    )
+    .await;
 
     let output = client.select_all(&table).await;
     assert_eq!(1, output.rows);
@@ -218,12 +231,16 @@ timestamp_format = "unix""#,
         )
         .await;
 
-    let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (mut input_event, _receiver) = make_event();
 
-    run_and_assert_sink_compliance(sink, stream::once(ready(input_event.clone())), &SINK_TAGS)
-        .await;
+    build_run_and_assert_sink_compliance(
+        sink,
+        stream::once(ready(input_event.clone())),
+        &SINK_TAGS,
+    )
+    .await;
 
     let output = client.select_all(&table).await;
     assert_eq!(1, output.rows);
@@ -363,13 +380,13 @@ async fn templated_table() {
             .await;
     }
 
-    let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let events: Vec<Event> = table_events
         .iter()
         .map(|(_, event, _)| event.clone())
         .collect();
-    run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
 
     for (table, event, mut receiver) in table_events {
         let output = client.select_all(&table).await;

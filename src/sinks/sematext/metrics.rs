@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{collections::HashMap, future::ready, task::Poll};
 
 use bytes::{Bytes, BytesMut};
@@ -134,7 +135,12 @@ impl SinkConfig for SematextMetricsConfig {
         };
 
         let healthcheck = healthcheck(endpoint.clone(), client.clone()).boxed();
-        let sink = SematextMetricsService::new(self.clone(), write_uri(&endpoint)?, client)?;
+        let sink = SematextMetricsService::new(
+            self.clone(),
+            write_uri(&endpoint)?,
+            client,
+            cx.bytes_sent.clone(),
+        )?;
 
         Ok((sink, healthcheck))
     }
@@ -165,10 +171,12 @@ impl SematextMetricsService {
         config: SematextMetricsConfig,
         endpoint: http::Uri,
         client: HttpClient,
+        bytes_sent: Counter,
     ) -> Result<VectorSink> {
         let batch = config.batch.into_batch_settings()?;
         let request = config.request.into_settings();
-        let http_service = HttpBatchService::new(client, create_build_request(endpoint));
+        let http_service =
+            HttpBatchService::new(client, create_build_request(endpoint), bytes_sent);
         let sematext_service = SematextMetricsService {
             config,
             inner: http_service,
@@ -403,12 +411,13 @@ mod tests {
     async fn smoke() {
         assert_sink_compliance(&HTTP_SINK_TAGS, async {
 
-        let (mut config, cx) = load_sink::<SematextMetricsConfig>(indoc! {r#"
+        let mut config = load_sink::<SematextMetricsConfig>(indoc! {r#"
             default_namespace = "ns"
             token = "atoken"
             batch.max_events = 1
         "#})
         .unwrap();
+        let cx = SinkContext::default();
 
         let addr = next_addr();
         // Swap out the endpoint so we can force send it

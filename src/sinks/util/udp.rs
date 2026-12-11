@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
@@ -10,7 +11,6 @@ use snafu::{ResultExt, Snafu};
 use tokio::{net::UdpSocket, time::sleep};
 use tokio_util::codec::Encoder;
 use vector_lib::configurable::configurable_component;
-use vector_lib::internal_event::{BytesSent, Protocol, Registered};
 
 use super::{
     datagram::{send_datagrams, DatagramSocket},
@@ -82,9 +82,10 @@ impl UdpSinkConfig {
             + Send
             + Sync
             + 'static,
+        bytes_sent: Counter,
     ) -> crate::Result<(VectorSink, Healthcheck)> {
         let connector = self.build_connector()?;
-        let sink = UdpSink::new(connector.clone(), transformer, encoder);
+        let sink = UdpSink::new(connector.clone(), transformer, encoder, bytes_sent);
         Ok((
             VectorSink::from_event_streamsink(sink),
             async move { connector.healthcheck().await }.boxed(),
@@ -167,19 +168,24 @@ where
     connector: UdpConnector,
     transformer: Transformer,
     encoder: E,
-    bytes_sent: Registered<BytesSent>,
+    bytes_sent: Counter,
 }
 
 impl<E> UdpSink<E>
 where
     E: Encoder<Event, Error = vector_lib::codecs::encoding::Error> + Clone + Send + Sync,
 {
-    fn new(connector: UdpConnector, transformer: Transformer, encoder: E) -> Self {
+    const fn new(
+        connector: UdpConnector,
+        transformer: Transformer,
+        encoder: E,
+        bytes_sent: Counter,
+    ) -> Self {
         Self {
             connector,
             transformer,
             encoder,
-            bytes_sent: register!(BytesSent::from(Protocol::UDP)),
+            bytes_sent,
         }
     }
 }

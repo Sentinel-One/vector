@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     sync::Arc,
     task::{Context, Poll},
@@ -66,7 +67,6 @@ impl MetaDescriptive for LogApiRequest {
 pub struct LogApiResponse {
     event_status: EventStatus,
     events_byte_size: GroupedCountByteSize,
-    raw_byte_size: usize,
 }
 
 impl DriverResponse for LogApiResponse {
@@ -76,10 +76,6 @@ impl DriverResponse for LogApiResponse {
 
     fn events_sent(&self) -> &GroupedCountByteSize {
         &self.events_byte_size
-    }
-
-    fn bytes_sent(&self) -> Option<usize> {
-        Some(self.raw_byte_size)
     }
 }
 
@@ -94,6 +90,7 @@ pub struct LogApiService {
     uri: Uri,
     user_provided_headers: IndexMap<HeaderName, HeaderValue>,
     dd_evp_headers: IndexMap<HeaderName, HeaderValue>,
+    bytes_sent: Counter,
 }
 
 impl LogApiService {
@@ -102,6 +99,7 @@ impl LogApiService {
         uri: Uri,
         headers: IndexMap<String, String>,
         dd_evp_origin: String,
+        bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let user_provided_headers = validate_headers(&headers)?;
 
@@ -118,6 +116,7 @@ impl LogApiService {
             uri,
             user_provided_headers,
             dd_evp_headers,
+            bytes_sent,
         })
     }
 }
@@ -148,6 +147,7 @@ impl Service<LogApiRequest> for LogApiService {
         let metadata = std::mem::take(request.metadata_mut());
         let events_byte_size = metadata.into_events_estimated_json_encoded_byte_size();
         let raw_byte_size = request.uncompressed_size;
+        let bytes_sent = self.bytes_sent.clone();
 
         let mut http_request = http_request.header(CONTENT_LENGTH, request.body.len());
 
@@ -168,10 +168,12 @@ impl Service<LogApiRequest> for LogApiService {
 
         Box::pin(async move {
             DatadogApiError::from_result(client.call(http_request).in_current_span().await).map(
-                |_| LogApiResponse {
-                    event_status: EventStatus::Delivered,
-                    events_byte_size,
-                    raw_byte_size,
+                |_| {
+                    bytes_sent.increment(raw_byte_size as u64);
+                    LogApiResponse {
+                        event_status: EventStatus::Delivered,
+                        events_byte_size,
+                    }
                 },
             )
         })

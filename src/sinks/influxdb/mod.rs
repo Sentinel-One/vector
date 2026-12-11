@@ -922,8 +922,8 @@ mod integration_tests {
             token: TOKEN.to_string().into(),
         });
         let proxy = ProxyConfig::default();
-        let app_info = crate::http::AppInfo {
-            name: "vector-integration-tests".to_string(),
+        let app_info = crate::AppInfo {
+            name: "vector-integration-tests",
             version: "0.1.0".to_string(),
         };
         let client = HttpClient::new(None, &proxy, &app_info).unwrap();
@@ -947,8 +947,8 @@ mod integration_tests {
             token: TOKEN.to_string().into(),
         });
         let proxy = ProxyConfig::default();
-        let app_info = crate::http::AppInfo {
-            name: "vector-integration-tests".to_string(),
+        let app_info = crate::AppInfo {
+            name: "vector-integration-tests",
             version: "0.1.0".to_string(),
         };
         let client = HttpClient::new(None, &proxy, &app_info).unwrap();
@@ -972,8 +972,8 @@ mod integration_tests {
         });
         let influxdb2_settings = None;
         let proxy = ProxyConfig::default();
-        let app_info = crate::http::AppInfo {
-            name: "vector-integration-tests".to_string(),
+        let app_info = crate::AppInfo {
+            name: "vector-integration-tests",
             version: "0.1.0".to_string(),
         };
         let client = HttpClient::new(None, &proxy, &app_info).unwrap();
@@ -997,8 +997,8 @@ mod integration_tests {
         });
         let influxdb2_settings = None;
         let proxy = ProxyConfig::default();
-        let app_info = crate::http::AppInfo {
-            name: "vector-integration-tests".to_string(),
+        let app_info = crate::AppInfo {
+            name: "vector-integration-tests",
             version: "0.1.0".to_string(),
         };
         let client = HttpClient::new(None, &proxy, &app_info).unwrap();

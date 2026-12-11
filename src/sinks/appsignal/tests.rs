@@ -1,12 +1,12 @@
-use futures::{future::ready, stream};
+use futures::{future::ready, stream, FutureExt};
 use serde::Deserialize;
 use vector_lib::configurable::component::GenerateConfig;
 use vector_lib::event::{Event, LogEvent};
 
 use crate::{
-    config::{SinkConfig, SinkContext},
+    config::SinkConfig,
     test_util::{
-        components::{run_and_assert_sink_compliance, HTTP_SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, HTTP_SINK_TAGS},
         http::{always_200_response, spawn_blackhole_http_server},
     },
 };
@@ -22,9 +22,8 @@ async fn component_spec_compliance() {
         .expect("config should be valid");
     config.endpoint = mock_endpoint.to_string();
 
-    let context = SinkContext::default();
-    let (sink, _healthcheck) = config.build(context).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let event = Event::Log(LogEvent::from("simple message"));
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
 }

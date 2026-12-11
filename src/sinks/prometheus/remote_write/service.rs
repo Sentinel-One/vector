@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::task::{Context, Poll};
 
 #[cfg(feature = "aws-core")]
@@ -11,7 +12,6 @@ use http::Uri;
 use super::request_builder::RemoteWriteRequest;
 use crate::{
     http::HttpClient,
-    internal_events::EndpointBytesSent,
     sinks::{
         prelude::*,
         util::{auth::Auth, http::HttpResponse},
@@ -35,6 +35,7 @@ pub(super) struct RemoteWriteService {
     pub(super) auth: Option<Auth>,
     pub(super) client: HttpClient,
     pub(super) compression: super::Compression,
+    pub(super) bytes_sent: Counter,
 }
 
 impl Service<RemoteWriteRequest> for RemoteWriteService {
@@ -52,6 +53,7 @@ impl Service<RemoteWriteRequest> for RemoteWriteService {
         let endpoint = self.endpoint.clone();
         let auth = self.auth.clone();
         let compression = self.compression;
+        let bytes_sent = self.bytes_sent.clone();
 
         Box::pin(async move {
             let metadata = std::mem::take(request.metadata_mut());
@@ -74,12 +76,7 @@ impl Service<RemoteWriteRequest> for RemoteWriteService {
             let http_response = hyper::Response::from_parts(parts, body);
 
             if http_response.status().is_success() {
-                // We can't rely on the framework to emit this because we need to specify the additional `endpoint` tag.
-                emit!(EndpointBytesSent {
-                    byte_size: raw_byte_size,
-                    protocol: "http",
-                    endpoint: &endpoint.to_string(),
-                });
+                bytes_sent.increment(raw_byte_size as u64);
             }
 
             Ok(HttpResponse {

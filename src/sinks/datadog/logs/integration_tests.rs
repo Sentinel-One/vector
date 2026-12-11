@@ -6,10 +6,11 @@ use crate::{
     config::SinkConfig,
     sinks::util::test::load_sink,
     test_util::{
-        components::{run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         generate_lines_with_stream,
     },
 };
+use futures::FutureExt;
 
 #[tokio::test]
 async fn to_real_v2_endpoint() {
@@ -21,14 +22,14 @@ async fn to_real_v2_endpoint() {
         .expect("couldn't find the Datadog api key in environment variables");
     assert!(!api_key.is_empty(), "$TEST_DATADOG_API_KEY required");
     let config = config.replace("atoken", &api_key);
-    let (config, cx) = load_sink::<DatadogLogsConfig>(config.as_str()).unwrap();
+    let config = load_sink::<DatadogLogsConfig>(config.as_str()).unwrap();
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
     let (batch, receiver) = BatchNotifier::new_with_receiver();
     let generator = |index| format!("this is a log with index {}", index);
     let (_, events) = generate_lines_with_stream(generator, 10, Some(batch));
 
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     assert_eq!(receiver.await, BatchStatus::Delivered);
 }

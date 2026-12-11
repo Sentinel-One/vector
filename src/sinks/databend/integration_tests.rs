@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use futures::future::ready;
-use futures::stream;
+use futures::{stream, FutureExt};
 
 use databend_client::response::QueryResponse as DatabendAPIResponse;
 use databend_client::APIClient as DatabendAPIClient;
@@ -9,10 +9,10 @@ use vector_lib::event::{BatchNotifier, BatchStatus, BatchStatusReceiver, Event, 
 
 use crate::sinks::util::test::load_sink;
 use crate::{
-    config::{SinkConfig, SinkContext},
+    config::SinkConfig,
     sinks::util::UriSerde,
     test_util::{
-        components::{run_and_assert_sink_compliance, HTTP_SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, HTTP_SINK_TAGS},
         random_string, trace_init,
     },
 };
@@ -100,11 +100,11 @@ async fn insert_event_with_cfg(cfg: String, table: String, client: DatabendAPICl
     );
     client.query(&create_table_sql).await.unwrap();
 
-    let (config, _) = load_sink::<DatabendConfig>(&cfg).unwrap();
-    let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
+    let config = load_sink::<DatabendConfig>(&cfg).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (input_event, mut receiver) = make_event();
-    run_and_assert_sink_compliance(
+    build_run_and_assert_sink_compliance(
         sink,
         stream::once(ready(input_event.clone())),
         &HTTP_SINK_TAGS,

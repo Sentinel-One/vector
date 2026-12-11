@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     sync::Arc,
     task::{Context, Poll},
@@ -12,6 +13,7 @@ use super::{config::NatsPublisher, request_builder::NatsRequest, NatsError};
 #[derive(Clone)]
 pub(super) struct NatsService {
     pub(super) publisher: Arc<NatsPublisher>,
+    pub(super) bytes_sent: Counter,
 }
 
 pub(super) struct NatsResponse {
@@ -25,10 +27,6 @@ impl DriverResponse for NatsResponse {
 
     fn events_sent(&self) -> &GroupedCountByteSize {
         self.metadata.events_estimated_json_encoded_byte_size()
-    }
-
-    fn bytes_sent(&self) -> Option<usize> {
-        Some(self.metadata.request_encoded_size())
     }
 }
 
@@ -45,6 +43,8 @@ impl Service<NatsRequest> for NatsService {
 
     fn call(&mut self, req: NatsRequest) -> Self::Future {
         let publisher = Arc::clone(&self.publisher);
+        let bytes_sent = self.bytes_sent.clone();
+        let byte_size = req.metadata.request_encoded_size();
 
         Box::pin(async move {
             match publisher
@@ -53,9 +53,12 @@ impl Service<NatsRequest> for NatsService {
                 .await
             {
                 Err(error) => Err(NatsError::ServerError { source: error }),
-                Ok(_) => Ok(NatsResponse {
-                    metadata: req.metadata,
-                }),
+                Ok(_) => {
+                    bytes_sent.increment(byte_size as u64);
+                    Ok(NatsResponse {
+                        metadata: req.metadata,
+                    })
+                }
             }
         })
     }

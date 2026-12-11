@@ -12,15 +12,16 @@ use super::{
     BaseSSSinkConfig,
 };
 use crate::common::sqs::SqsClientBuilder;
-use crate::config::{SinkConfig, SinkContext};
+use crate::config::SinkConfig;
 use crate::{
     aws::{create_client, AwsAuthentication, RegionOrEndpoint},
     config::ProxyConfig,
     test_util::{
-        components::{run_and_assert_sink_compliance, AWS_SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, AWS_SINK_TAGS},
         random_lines_with_stream, random_string,
     },
 };
+use futures::FutureExt;
 
 fn sns_address() -> String {
     std::env::var("SNS_ADDRESS").unwrap_or_else(|_| "http://localhost:4566".into())
@@ -100,11 +101,10 @@ async fn sns_send_message_batch() {
 
     subscribe_queue_to_topic(&sns_client, &topic_arn, &queue_arn).await;
 
-    let cx = SinkContext::default();
-    let sink = config.build(cx).await.unwrap().0;
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (mut input_lines, events) = random_lines_with_stream(100, 10, None);
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
 
     sleep(Duration::from_secs(1)).await;
 

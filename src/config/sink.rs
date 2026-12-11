@@ -1,3 +1,4 @@
+use metrics::{counter, Counter};
 use std::cell::RefCell;
 use vector_common::limits::OperationalLimitsOverride;
 
@@ -260,6 +261,10 @@ pub struct SinkContext {
     /// Extra context data provided by the running app and shared across all components. This can be
     /// used to pass shared settings or other data from outside the components.
     pub extra_context: ExtraContext,
+
+    /// Counts this sink's `component_sent_bytes_total`. The topology builder creates it and keeps it
+    /// for the sink's lifetime; a sink clones it from here in `SinkConfig::build`.
+    pub bytes_sent: Counter,
 }
 
 impl Default for SinkContext {
@@ -272,6 +277,7 @@ impl Default for SinkContext {
             app_name: crate::get_app_name().to_string(),
             app_name_slug: crate::get_slugified_app_name(),
             extra_context: Default::default(),
+            bytes_sent: counter!("component_sent_bytes_total"),
         }
     }
 }

@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     result::Result as StdResult,
     sync::Arc,
@@ -14,11 +15,12 @@ use crate::sinks::azure_common::config::{AzureBlobRequest, AzureBlobResponse};
 #[derive(Clone)]
 pub struct AzureBlobService {
     client: Arc<ContainerClient>,
+    bytes_sent: Counter,
 }
 
 impl AzureBlobService {
-    pub const fn new(client: Arc<ContainerClient>) -> AzureBlobService {
-        AzureBlobService { client }
+    pub const fn new(client: Arc<ContainerClient>, bytes_sent: Counter) -> AzureBlobService {
+        AzureBlobService { client, bytes_sent }
     }
 }
 
@@ -55,12 +57,14 @@ impl Service<AzureBlobRequest> for AzureBlobService {
                 .await
                 .map_err(|err| err.into());
 
-            result.map(|inner| AzureBlobResponse {
-                inner,
-                events_byte_size: request
-                    .request_metadata
-                    .into_events_estimated_json_encoded_byte_size(),
-                byte_size,
+            result.map(|inner| {
+                this.bytes_sent.increment(byte_size as u64);
+                AzureBlobResponse {
+                    inner,
+                    events_byte_size: request
+                        .request_metadata
+                        .into_events_estimated_json_encoded_byte_size(),
+                }
             })
         })
     }

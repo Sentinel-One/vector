@@ -3,7 +3,7 @@ use std::convert::TryFrom;
 use aws_config::Region;
 use aws_sdk_cloudwatchlogs::Client as CloudwatchLogsClient;
 use chrono::Duration;
-use futures::{stream, StreamExt};
+use futures::{stream, FutureExt, StreamExt};
 use similar_asserts::assert_eq;
 use vector_lib::codecs::TextSerializerConfig;
 use vector_lib::lookup;
@@ -13,12 +13,12 @@ use crate::aws::create_client;
 use crate::aws::{AwsAuthentication, RegionOrEndpoint};
 use crate::sinks::aws_cloudwatch_logs::config::CloudwatchLogsClientBuilder;
 use crate::{
-    config::{log_schema, ProxyConfig, SinkConfig, SinkContext},
+    config::{log_schema, ProxyConfig, SinkConfig},
     event::{Event, LogEvent, Value},
     sinks::util::BatchConfig,
     template::Template,
     test_util::{
-        components::{run_and_assert_sink_compliance, AWS_SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, AWS_SINK_TAGS},
         random_lines, random_lines_with_stream, random_string, trace_init,
     },
 };
@@ -53,12 +53,12 @@ async fn cloudwatch_insert_log_event() {
         acknowledgements: Default::default(),
     };
 
-    let (sink, _) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let timestamp = chrono::Utc::now();
 
     let (mut input_lines, events) = random_lines_with_stream(100, 11, None);
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
 
     let response = create_client_test()
         .await
@@ -104,7 +104,7 @@ async fn cloudwatch_insert_log_events_sorted() {
         acknowledgements: Default::default(),
     };
 
-    let (sink, _) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let timestamp = chrono::Utc::now() - Duration::days(1);
 
@@ -131,7 +131,7 @@ async fn cloudwatch_insert_log_events_sorted() {
 
         events
     });
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
 
     let response = create_client_test()
         .await
@@ -180,7 +180,7 @@ async fn cloudwatch_insert_out_of_range_timestamp() {
         acknowledgements: Default::default(),
     };
 
-    let (sink, _) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let now = chrono::Utc::now();
 
@@ -211,7 +211,7 @@ async fn cloudwatch_insert_out_of_range_timestamp() {
     lines.push(add_event(Duration::days(-1)));
     lines.push(add_event(Duration::days(-13)));
 
-    run_and_assert_sink_compliance(sink, stream::iter(events), &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &AWS_SINK_TAGS).await;
 
     let response = create_client_test()
         .await
@@ -257,12 +257,12 @@ async fn cloudwatch_dynamic_group_and_stream_creation() {
         acknowledgements: Default::default(),
     };
 
-    let (sink, _) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let timestamp = chrono::Utc::now();
 
     let (mut input_lines, events) = random_lines_with_stream(100, 11, None);
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
 
     let response = create_client_test()
         .await
@@ -313,12 +313,12 @@ async fn cloudwatch_insert_log_event_batched() {
         acknowledgements: Default::default(),
     };
 
-    let (sink, _) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let timestamp = chrono::Utc::now();
 
     let (mut input_lines, events) = random_lines_with_stream(100, 11, None);
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
 
     let response = create_client_test()
         .await
@@ -364,7 +364,7 @@ async fn cloudwatch_insert_log_event_partitioned() {
         acknowledgements: Default::default(),
     };
 
-    let (sink, _) = config.build(SinkContext::default()).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let timestamp = chrono::Utc::now();
 
@@ -381,7 +381,7 @@ async fn cloudwatch_insert_log_event_partitioned() {
             Event::Log(event)
         })
         .collect::<Vec<_>>();
-    run_and_assert_sink_compliance(sink, stream::iter(events), &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &AWS_SINK_TAGS).await;
 
     let response = create_client_test()
         .await
@@ -457,7 +457,13 @@ async fn cloudwatch_healthcheck() {
         acknowledgements: Default::default(),
     };
 
-    let client = config.create_client(&ProxyConfig::default()).await.unwrap();
+    let client = config
+        .create_client(
+            &ProxyConfig::default(),
+            crate::config::SinkContext::default().bytes_sent,
+        )
+        .await
+        .unwrap();
     healthcheck(config, client).await.unwrap();
 }
 

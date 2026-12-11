@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::task::Poll;
 
 use bytes::Bytes;
@@ -22,14 +23,21 @@ pub struct GcsService {
     client: HttpClient,
     base_url: String,
     auth: GcpAuthenticator,
+    bytes_sent: Counter,
 }
 
 impl GcsService {
-    pub const fn new(client: HttpClient, base_url: String, auth: GcpAuthenticator) -> GcsService {
+    pub const fn new(
+        client: HttpClient,
+        base_url: String,
+        auth: GcpAuthenticator,
+        bytes_sent: Counter,
+    ) -> GcsService {
         GcsService {
             client,
             base_url,
             auth,
+            bytes_sent,
         }
     }
 }
@@ -91,10 +99,6 @@ impl DriverResponse for GcsResponse {
     fn events_sent(&self) -> &GroupedCountByteSize {
         self.metadata.events_estimated_json_encoded_byte_size()
     }
-
-    fn bytes_sent(&self) -> Option<usize> {
-        Some(self.metadata.request_encoded_size())
-    }
 }
 
 impl Service<GcsRequest> for GcsService {
@@ -136,9 +140,16 @@ impl Service<GcsRequest> for GcsService {
         self.auth.apply(&mut http_request);
 
         let mut client = self.client.clone();
+        let bytes_sent = self.bytes_sent.clone();
+        let byte_size = metadata.request_encoded_size();
         Box::pin(async move {
             let result = client.call(http_request).await;
-            result.map(|inner| GcsResponse { inner, metadata })
+            result.map(|inner| {
+                if inner.status().is_success() {
+                    bytes_sent.increment(byte_size as u64);
+                }
+                GcsResponse { inner, metadata }
+            })
         })
     }
 }

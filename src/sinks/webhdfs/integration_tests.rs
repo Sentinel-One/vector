@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use futures::stream;
+use futures::{stream, FutureExt};
 use opendal::{Entry, Metakey};
 use similar_asserts::assert_eq;
 use vector_lib::codecs::{encoding::FramingConfig, TextSerializerConfig};
@@ -14,7 +14,7 @@ use crate::{
     config::{SinkConfig, SinkContext},
     sinks::util::{BatchConfig, Compression},
     test_util::{
-        components::{run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         random_lines_with_stream, random_string,
     },
 };
@@ -52,7 +52,7 @@ async fn hdfs_rotate_files_after_the_buffer_size_is_reached() {
     config.prefix = "%F-{{ .i }}-".to_string();
 
     let op = config.build_operator().unwrap();
-    let sink = config.build_processor(op.clone()).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (lines, _events) = random_lines_with_stream(100, 30, None);
 
@@ -69,7 +69,7 @@ async fn hdfs_rotate_files_after_the_buffer_size_is_reached() {
         Event::from(e)
     });
 
-    run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
 
     // Hard-coded sleeps are bad, but we're waiting on localstack's state to converge.
     tokio::time::sleep(Duration::from_secs(1)).await;

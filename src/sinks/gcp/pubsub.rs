@@ -138,6 +138,7 @@ impl SinkConfig for PubsubConfig {
             request_settings,
             batch_settings.timeout,
             client,
+            cx.bytes_sent.clone(),
         )
         .sink_map_err(|error| error!(message = "Fatal gcp_pubsub sink error.", %error));
 
@@ -279,7 +280,7 @@ mod integration_tests {
     use crate::gcp;
     use crate::test_util::components::{run_and_assert_sink_error, COMPONENT_ERROR_TAGS};
     use crate::test_util::{
-        components::{run_and_assert_sink_compliance, HTTP_SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, HTTP_SINK_TAGS},
         random_events_with_stream, random_metrics_with_stream, random_string, trace_init,
     };
 
@@ -312,13 +313,15 @@ mod integration_tests {
         trace_init();
 
         let (topic, subscription) = create_topic_subscription().await;
-        let (sink, healthcheck) = config_build(&topic).await;
+        let (_, healthcheck) = config_build(&topic).await;
 
         healthcheck.await.expect("Health check failed");
 
         let (batch, mut receiver) = BatchNotifier::new_with_receiver();
         let (input, events) = random_metrics_with_stream(100, Some(batch), None);
-        run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
+        let sink_config = config(&topic);
+        let sink = sink_context().then(|cx| sink_config.build(cx));
+        build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
         assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
         let response = pull_messages(&subscription, 1000).await;
@@ -340,13 +343,15 @@ mod integration_tests {
         trace_init();
 
         let (topic, subscription) = create_topic_subscription().await;
-        let (sink, healthcheck) = config_build(&topic).await;
+        let (_, healthcheck) = config_build(&topic).await;
 
         healthcheck.await.expect("Health check failed");
 
         let (batch, mut receiver) = BatchNotifier::new_with_receiver();
         let (input, events) = random_events_with_stream(100, 100, Some(batch));
-        run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
+        let sink_config = config(&topic);
+        let sink = sink_context().then(|cx| sink_config.build(cx));
+        build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
         assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
         let response = pull_messages(&subscription, 1000).await;

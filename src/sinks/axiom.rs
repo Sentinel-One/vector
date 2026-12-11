@@ -187,16 +187,17 @@ mod test {
 #[cfg(test)]
 mod integration_tests {
     use chrono::{DateTime, Duration, Utc};
-    use futures::stream;
+    use futures::{stream, FutureExt};
     use serde::{Deserialize, Serialize};
     use std::env;
     use vector_lib::event::{BatchNotifier, BatchStatus, Event, LogEvent};
 
     use super::*;
     use crate::{
-        config::SinkContext,
         sinks::axiom::AxiomConfig,
-        test_util::components::{run_and_assert_sink_compliance, HTTP_SINK_TAGS},
+        test_util::components::{
+            build_run_and_assert_sink_compliance, sink_context, HTTP_SINK_TAGS,
+        },
     };
 
     #[tokio::test]
@@ -207,8 +208,6 @@ mod integration_tests {
         assert!(!token.is_empty(), "$AXIOM_TOKEN required");
         let dataset = env::var("AXIOM_DATASET").unwrap();
         let org_id = env::var("AXIOM_ORG_ID").unwrap();
-
-        let cx = SinkContext::default();
 
         let config = AxiomConfig {
             url: Some(url.clone()),
@@ -221,7 +220,7 @@ mod integration_tests {
         // create unique test id so tests can run in parallel
         let test_id = uuid::Uuid::new_v4().to_string();
 
-        let (sink, _) = config.build(cx).await.unwrap();
+        let sink = sink_context().then(|cx| config.build(cx));
 
         let (batch, mut receiver) = BatchNotifier::new_with_receiver();
 
@@ -239,7 +238,7 @@ mod integration_tests {
 
         let events = vec![Event::Log(event1), Event::Log(event2)];
 
-        run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
+        build_run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
 
         assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 

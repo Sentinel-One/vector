@@ -16,7 +16,7 @@ fn generate_config() {
 
 #[tokio::test]
 async fn interpolate_labels() {
-    let (config, cx) = load_sink::<LokiConfig>(
+    let config = load_sink::<LokiConfig>(
         r#"
         endpoint = "http://localhost:3100"
         labels = {label1 = "{{ foo }}", label2 = "some-static-label", label3 = "{{ foo }}", "{{ foo }}" = "{{ foo }}"}
@@ -25,8 +25,14 @@ async fn interpolate_labels() {
     "#,
     )
     .unwrap();
+    let cx = SinkContext::default();
     let client = config.build_client(cx).unwrap();
-    let mut sink = LokiSink::new(config, client).unwrap();
+    let mut sink = LokiSink::new(
+        config,
+        client,
+        crate::config::SinkContext::default().bytes_sent,
+    )
+    .unwrap();
 
     let mut e1 = Event::Log(LogEvent::from("hello world"));
 
@@ -57,7 +63,7 @@ async fn interpolate_labels() {
 
 #[tokio::test]
 async fn use_label_from_dropped_fields() {
-    let (config, cx) = load_sink::<LokiConfig>(
+    let config = load_sink::<LokiConfig>(
         r#"
             endpoint = "http://localhost:3100"
             labels.bar = "{{ foo }}"
@@ -66,8 +72,14 @@ async fn use_label_from_dropped_fields() {
         "#,
     )
     .unwrap();
+    let cx = SinkContext::default();
     let client = config.build_client(cx).unwrap();
-    let mut sink = LokiSink::new(config, client).unwrap();
+    let mut sink = LokiSink::new(
+        config,
+        client,
+        crate::config::SinkContext::default().bytes_sent,
+    )
+    .unwrap();
 
     let mut e1 = Event::Log(LogEvent::from("hello world"));
 
@@ -87,7 +99,7 @@ async fn use_label_from_dropped_fields() {
 
 #[tokio::test]
 async fn healthcheck_includes_auth() {
-    let (mut config, _cx) = load_sink::<LokiConfig>(
+    let mut config = load_sink::<LokiConfig>(
         r#"
             endpoint = "http://localhost:3100"
             labels = {test_name = "placeholder"}
@@ -132,7 +144,7 @@ async fn healthcheck_includes_auth() {
 #[tokio::test]
 async fn healthcheck_grafana_cloud() {
     test_util::trace_init();
-    let (config, _cx) = load_sink::<LokiConfig>(
+    let config = load_sink::<LokiConfig>(
         r#"
             endpoint = "http://logs-prod-us-central1.grafana.net"
             encoding.codec = "json"
@@ -154,7 +166,7 @@ async fn healthcheck_grafana_cloud() {
 
 #[tokio::test]
 async fn timestamp_out_of_range() {
-    let (config, cx) = load_sink::<LokiConfig>(
+    let config = load_sink::<LokiConfig>(
         r#"
         endpoint = "http://localhost:3100"
         labels = {label1 = "{{ foo }}", label2 = "some-static-label", label3 = "{{ foo }}", "{{ foo }}" = "{{ foo }}"}
@@ -162,8 +174,14 @@ async fn timestamp_out_of_range() {
     "#,
     )
     .unwrap();
+    let cx = SinkContext::default();
     let client = config.build_client(cx).unwrap();
-    let mut sink = LokiSink::new(config, client).unwrap();
+    let mut sink = LokiSink::new(
+        config,
+        client,
+        crate::config::SinkContext::default().bytes_sent,
+    )
+    .unwrap();
 
     let mut e1 = LogEvent::from("hello world");
     if let Some(timestamp_key) = log_schema().timestamp_key_target_path() {
@@ -182,7 +200,7 @@ async fn timestamp_out_of_range() {
 
 #[tokio::test]
 async fn structured_metadata_as_json() {
-    let (config, cx) = load_sink::<LokiConfig>(
+    let config = load_sink::<LokiConfig>(
         r#"
         endpoint = "http://localhost:3100"
         labels = {test = "structured_metadata"}
@@ -192,8 +210,14 @@ async fn structured_metadata_as_json() {
         "#,
     )
     .unwrap();
+    let cx = SinkContext::default();
     let client = config.build_client(cx).unwrap();
-    let mut sink = LokiSink::new(config, client).unwrap();
+    let mut sink = LokiSink::new(
+        config,
+        client,
+        crate::config::SinkContext::default().bytes_sent,
+    )
+    .unwrap();
 
     let mut e1 = Event::Log(LogEvent::from("hello world"));
     e1.as_mut_log().insert("foo", "bar");
@@ -203,4 +227,54 @@ async fn structured_metadata_as_json() {
     let expected_metadata = serde_json::json!({"bar": "bar"});
 
     assert_eq!(body[2], expected_metadata);
+}
+
+#[tokio::test]
+async fn sent_bytes_series_exists_after_build() {
+    let config: LokiConfig = toml::from_str(
+        r#"
+        endpoint = "http://127.0.0.1:1"
+        encoding.codec = "json"
+        labels = {a = "b"}
+    "#,
+    )
+    .unwrap();
+    crate::test_util::components::assert_sent_bytes_series_after_build(config).await;
+}
+
+#[tokio::test]
+async fn sent_bytes_counts_only_successful_requests() {
+    test_util::components::init_test();
+
+    // Builds a sink that sends one event to a server answering with `status`.
+    let send_one = |status: http::StatusCode| async move {
+        let addr = test_util::next_addr();
+        let (_rx, trigger, server) =
+            crate::sinks::util::test::build_test_server_status(addr, status);
+        tokio::spawn(server);
+
+        let config: LokiConfig = toml::from_str(&format!(
+            r#"
+            endpoint = "http://{addr}"
+            encoding.codec = "json"
+            labels = {{a = "b"}}
+        "#
+        ))
+        .unwrap();
+        let (sink, _) = config
+            .build(crate::config::SinkContext::default())
+            .await
+            .unwrap();
+        sink.run_events(vec![Event::Log(LogEvent::from("hello"))])
+            .await
+            .unwrap();
+        drop(trigger);
+    };
+
+    // A rejected request (400 is not retried) adds nothing to the counter.
+    send_one(http::StatusCode::BAD_REQUEST).await;
+    assert_eq!(test_util::components::sent_bytes_total(), Some(0.0));
+
+    send_one(http::StatusCode::NO_CONTENT).await;
+    assert!(test_util::components::sent_bytes_total().unwrap() > 0.0);
 }
