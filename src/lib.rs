@@ -107,6 +107,8 @@ pub mod sinks;
 pub mod source_sender;
 #[allow(unreachable_pub)]
 pub mod sources;
+#[cfg(feature = "sph")]
+mod sph;
 pub mod stats;
 #[cfg(feature = "api-client")]
 #[allow(unreachable_pub)]

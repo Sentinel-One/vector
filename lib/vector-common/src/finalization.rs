@@ -3,7 +3,7 @@
 //! as it flows through transforms, being duplicated and merged, and
 //! then report its status when the last copy is delivered or dropped.
 
-use std::{cmp, future::Future, mem, pin::Pin, sync::Arc, task::Poll};
+use std::{any::Any, cmp, future::Future, mem, pin::Pin, sync::Arc, task::Poll};
 
 use crossbeam_utils::atomic::AtomicCell;
 use futures::future::FutureExt;
@@ -79,6 +79,11 @@ impl EventFinalizers {
         self.0.extend(other.0);
     }
 
+    /// Tags of the batches these finalizers report to, in the order the finalizers were added.
+    pub fn batch_tags(&self) -> impl Iterator<Item = &BatchTag> {
+        self.0.iter().filter_map(|finalizer| finalizer.batch_tag())
+    }
+
     /// Updates the status of all event finalizers in the collection.
     pub fn update_status(&self, status: EventStatus) {
         for finalizer in &self.0 {
@@ -130,6 +135,12 @@ impl EventFinalizer {
     pub fn new(batch: BatchNotifier) -> Self {
         let status = AtomicCell::new(EventStatus::Dropped);
         Self { status, batch }
+    }
+
+    /// The tag of the batch this finalizer reports to, if the batch was created with one.
+    #[must_use]
+    pub fn batch_tag(&self) -> Option<&BatchTag> {
+        self.batch.tag()
     }
 
     /// Updates the status of the event finalizer to `status`.
@@ -188,6 +199,9 @@ impl BatchStatusReceiver {
     }
 }
 
+/// Opaque data a source attaches to a batch, readable from every event of that batch.
+pub type BatchTag = Arc<dyn Any + Send + Sync>;
+
 /// A batch notifier contains the status of the current batch along with
 /// a one-shot notifier to send that status back to the source. It is
 /// shared among all events of a batch.
@@ -198,12 +212,30 @@ impl BatchNotifier {
     /// Creates a new `BatchNotifier` along with the receiver used to await its finalization status.
     #[must_use]
     pub fn new_with_receiver() -> (Self, BatchStatusReceiver) {
+        Self::new_tagged(None)
+    }
+
+    /// Creates a new `BatchNotifier` carrying `tag`, along with the receiver used to await its
+    /// finalization status.
+    #[must_use]
+    pub fn new_with_tag(tag: BatchTag) -> (Self, BatchStatusReceiver) {
+        Self::new_tagged(Some(tag))
+    }
+
+    fn new_tagged(tag: Option<BatchTag>) -> (Self, BatchStatusReceiver) {
         let (sender, receiver) = oneshot::channel();
         let notifier = OwnedBatchNotifier {
             status: AtomicCell::new(BatchStatus::Delivered),
             notifier: Some(sender),
+            tag,
         };
         (Self(Arc::new(notifier)), BatchStatusReceiver(receiver))
+    }
+
+    /// The tag this batch was created with.
+    #[must_use]
+    pub fn tag(&self) -> Option<&BatchTag> {
+        self.0.tag.as_ref()
     }
 
     /// Optionally creates a new `BatchNotifier` along with the receiver used to await its finalization status.
@@ -257,6 +289,7 @@ impl BatchNotifier {
 pub struct OwnedBatchNotifier {
     status: AtomicCell<BatchStatus>,
     notifier: Option<oneshot::Sender<BatchStatus>>,
+    tag: Option<BatchTag>,
 }
 
 impl OwnedBatchNotifier {
