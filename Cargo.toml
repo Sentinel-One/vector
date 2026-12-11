@@ -126,6 +126,7 @@ members = [
   "lib/loki-logproto",
   "lib/portpicker",
   "lib/prometheus-parser",
+  "lib/sph",
   "lib/opentelemetry-proto",
   "lib/tracing-limit",
   "lib/vector-api-client",
@@ -247,6 +248,7 @@ dnsmsg-parser = { path = "lib/dnsmsg-parser", optional = true }
 dnstap-parser = { path = "lib/dnstap-parser", optional = true }
 fakedata = { path = "lib/fakedata", optional = true }
 portpicker = { path = "lib/portpicker" }
+sph = { path = "lib/sph" }
 tracing-limit = { path = "lib/tracing-limit" }
 vector-common = { path = "lib/vector-common", default-features = false}
 vector-lib.workspace = true
@@ -476,6 +478,7 @@ openssl-src = { version = "300", default-features = false, features = ["force-en
 
 [dev-dependencies]
 assert_matches = { version = "1.5" }
+tonic.workspace = true
 tracing-test = { version = "0.2.5", features = ["no-env-filter"] }
 futures-util = "0.3.31"
 approx = "0.5.1"
@@ -1016,6 +1019,8 @@ shutdown-tests = ["api", "sinks-blackhole", "sinks-console", "sinks-prometheus",
 cli-tests = ["sinks-blackhole", "sinks-socket", "sources-demo_logs", "sources-file"]
 test-utils = []
 
+# Static protocol head: the global `sph` option and the `sph` source and sink.
+sph = ["vector-lib/sph"]
 observo-lext = ["dep:lext"]
 observo-chkpts = ["dep:chkpts"]
 observo-lv3 = ["dep:lv3", "dep:mlua", "dep:mlua-json"]
@@ -1034,6 +1039,7 @@ observo = [
   "sources-gcs",
   "sinks-azs",
   "observo-ssa",
+  "sph",
 ]
 observo-test = [
   "observo",

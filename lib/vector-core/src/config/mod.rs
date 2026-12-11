@@ -9,11 +9,13 @@ mod global_options;
 mod log_schema;
 pub mod output_id;
 pub mod proxy;
+mod sph;
 mod telemetry;
 mod timestamp;
 
 use crate::event::LogEvent;
 pub use global_options::GlobalOptions;
+pub use sph::SphConfig;
 pub use log_schema::{init_log_schema, log_schema, LogSchema};
 use lookup::{lookup_v2::ValuePath, path, PathPrefix};
 pub use output_id::OutputId;

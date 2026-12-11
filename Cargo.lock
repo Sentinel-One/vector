@@ -11536,6 +11536,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "sph"
+version = "0.1.0"
+dependencies = [
+ "bytes 1.9.0",
+ "chrono",
+ "futures 0.3.31",
+ "hex",
+ "metrics",
+ "metrics-util 0.18.0",
+ "opentelemetry-proto",
+ "prost 0.12.6",
+ "prost-build 0.12.6",
+ "sha2",
+ "snafu 0.7.5",
+ "tokio",
+ "tokio-util",
+ "tonic 0.11.0",
+ "tonic-build 0.11.0",
+ "tracing 0.1.41",
+ "vector-common",
+ "vector-core",
+ "vrl",
+]
+
+[[package]]
 name = "spin"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13506,6 +13531,7 @@ dependencies = [
  "snafu 0.7.5",
  "snap",
  "socket2 0.5.8",
+ "sph",
  "ssa",
  "stcp",
  "stream-cancel",

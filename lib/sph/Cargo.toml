@@ -1,0 +1,31 @@
+[package]
+name = "sph"
+version = "0.1.0"
+authors = ["Observo <observo-all@observo.ai>"]
+edition = "2021"
+publish = false
+
+[dependencies]
+bytes.workspace = true
+chrono.workspace = true
+futures.workspace = true
+hex = { version = "0.4.3", default-features = false, features = ["std"] }
+metrics.workspace = true
+opentelemetry-proto = { path = "../opentelemetry-proto" }
+prost.workspace = true
+sha2 = "0.10.9"
+snafu.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+vector-common = { path = "../vector-common", default-features = false }
+vector-core = { path = "../vector-core", default-features = false }
+vrl.workspace = true
+
+[build-dependencies]
+prost-build.workspace = true
+tonic-build.workspace = true
+
+[dev-dependencies]
+metrics-util.workspace = true
