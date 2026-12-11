@@ -1,0 +1,85 @@
+use async_trait::async_trait;
+use futures::{future, stream::BoxStream, FutureExt, StreamExt};
+use tokio::sync::mpsc;
+use vector_lib::{
+    configurable::configurable_component,
+    event::{EventArray, EventContainer},
+    internal_event::{CountByteSize, EventsSent, InternalEventHandle as _, Output},
+    sink::StreamSink,
+    EstimatedJsonEncodedSizeOf,
+};
+
+use crate::{
+    config::{AcknowledgementsConfig, GenerateConfig, Input, SinkConfig, SinkContext},
+    sinks::{Healthcheck, VectorSink},
+};
+
+/// Configuration for the `sph` sink.
+#[configurable_component(sink(
+    "sph",
+    "Send events back to the static protocol head stream they arrived on."
+))]
+#[derive(Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SphSinkConfig {}
+
+impl GenerateConfig for SphSinkConfig {
+    fn generate_config() -> toml::Value {
+        toml::Value::try_from(Self::default()).unwrap()
+    }
+}
+
+#[async_trait]
+#[typetag::serde(name = "sph")]
+impl SinkConfig for SphSinkConfig {
+    async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
+        let handle = crate::sph::handle(&cx.extra_context, &cx.globals)?;
+        let sink = SphSink {
+            returns: handle.register_sink(),
+        };
+        Ok((VectorSink::Stream(Box::new(sink)), future::ok(()).boxed()))
+    }
+
+    fn input(&self) -> Input {
+        Input::all()
+    }
+
+    /// The sph source tracks every batch itself and the reply router always settles returned
+    /// events, so there is nothing for sources to opt into.
+    fn acknowledgements(&self) -> &AcknowledgementsConfig {
+        &AcknowledgementsConfig::DEFAULT
+    }
+}
+
+struct SphSink {
+    returns: mpsc::Sender<EventArray>,
+}
+
+#[async_trait]
+impl StreamSink<EventArray> for SphSink {
+    async fn run(self: Box<Self>, mut input: BoxStream<'_, EventArray>) -> Result<(), ()> {
+        let events_sent = register!(EventsSent::from(Output(None)));
+        let mut result = Ok(());
+        while let Some(array) = input.next().await {
+            let count = array.len();
+            let size = array.estimated_json_encoded_size_of();
+            if self.returns.send(array).await.is_err() {
+                error!(message = "Sph stopped; dropping events.", count);
+                result = Err(());
+                break;
+            }
+            events_sent.emit(CountByteSize(count, size));
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generate_config() {
+        crate::test_util::test_generate_config::<SphSinkConfig>();
+    }
+}

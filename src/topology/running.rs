@@ -23,6 +23,7 @@ use crate::{
     spawn_named,
 };
 use futures::{future, Future, FutureExt};
+use sph::{SphServer, TopologyChange};
 use tokio::{
     sync::{mpsc, watch},
     time::{interval, sleep_until, Duration, Instant},
@@ -49,6 +50,7 @@ pub struct RunningTopology {
     watch: (WatchTx, WatchRx),
     pub(crate) running: Arc<AtomicBool>,
     graceful_shutdown_duration: Option<Duration>,
+    sph: Option<SphServer>,
 }
 
 impl RunningTopology {
@@ -66,6 +68,7 @@ impl RunningTopology {
             watch: watch::channel(TapResource::default()),
             running: Arc::new(AtomicBool::new(true)),
             graceful_shutdown_duration: config.graceful_shutdown_duration,
+            sph: None,
             config,
         }
     }
@@ -107,6 +110,7 @@ impl RunningTopology {
     /// dropped then everything from this RunningTopology instance is fully
     /// dropped.
     pub fn stop(self) -> impl Future<Output = ()> {
+        let topology_change = Self::topology_change(self.sph.as_ref());
         // Update the API's health endpoint to signal shutdown
         self.running.store(false, Ordering::Relaxed);
         // Create handy handles collections of all tasks for the subsequent
@@ -202,7 +206,30 @@ impl RunningTopology {
         // Now kick off the shutdown process by shutting down the sources.
         let source_shutdown_complete = self.shutdown_coordinator.shutdown_all(deadline);
 
-        futures::future::join(source_shutdown_complete, shutdown_complete_future).map(|_| ())
+        // Sinks hand events to sph until they finish, so it stops last.
+        let sph = self.sph;
+        futures::future::join(source_shutdown_complete, shutdown_complete_future).then(
+            |_| async move {
+                if let Some(sph) = sph {
+                    sph.stop().await;
+                }
+                drop(topology_change);
+            },
+        )
+    }
+
+    /// While sources are missing because the topology is changing, sph tells peers to retry
+    /// rather than that their pipeline is gone.
+    fn topology_change(sph: Option<&SphServer>) -> Option<TopologyChange> {
+        sph.map(|sph| sph.handle().topology_change())
+    }
+
+    /// Components find the sph handle in their extra context.
+    fn with_sph(extra_context: ExtraContext, sph: Option<&SphServer>) -> ExtraContext {
+        match sph {
+            Some(sph) => extra_context.with(sph.handle()),
+            None => extra_context,
+        }
     }
 
     /// Attempts to load a new configuration and update this running topology.
@@ -226,6 +253,8 @@ impl RunningTopology {
         extra_context: ExtraContext,
     ) -> Result<bool, ()> {
         info!("Reloading running topology with new configuration.");
+        let _topology_change = Self::topology_change(self.sph.as_ref());
+        let extra_context = Self::with_sph(extra_context, self.sph.as_ref());
 
         new_config.graceful_shutdown_duration = self.graceful_shutdown_duration;
 
@@ -994,11 +1023,43 @@ impl RunningTopology {
         config: Config,
         extra_context: ExtraContext,
     ) -> Option<(Self, ShutdownErrorReceiver)> {
-        let diff = ConfigDiff::initial(&config);
-        let pieces =
-            TopologyPieces::build_or_log_errors(&config, &diff, HashMap::new(), extra_context)
-                .await?;
-        Self::start_validated(config, diff, pieces).await
+        let sph = match config.global.sph() {
+            None => Ok(None),
+            Some(sph_config) => SphServer::start(sph_config).await.map(Some),
+        };
+        match sph {
+            Err(error) => {
+                error!(message = "Failed to start sph.", %error);
+                None
+            }
+            Ok(sph) => {
+                let _topology_change = Self::topology_change(sph.as_ref());
+                let extra_context = Self::with_sph(extra_context, sph.as_ref());
+                let diff = ConfigDiff::initial(&config);
+                let started = match TopologyPieces::build_or_log_errors(
+                    &config,
+                    &diff,
+                    HashMap::new(),
+                    extra_context,
+                )
+                .await
+                {
+                    Some(pieces) => Self::start_validated(config, diff, pieces).await,
+                    None => None,
+                };
+                match (started, sph) {
+                    (Some((mut topology, errors)), sph) => {
+                        topology.sph = sph;
+                        Some((topology, errors))
+                    }
+                    (None, Some(sph)) => {
+                        sph.stop().await;
+                        None
+                    }
+                    (None, None) => None,
+                }
+            }
+        }
     }
 
     pub async fn start_validated(
