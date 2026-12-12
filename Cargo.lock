@@ -10690,7 +10690,9 @@ dependencies = [
 name = "sauth"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
+ "chrono",
  "headers 0.3.9",
  "http 0.2.9",
  "http 1.1.0",
