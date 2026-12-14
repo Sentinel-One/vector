@@ -1,13 +1,13 @@
 use crate::{
-    config::{SinkConfig, SinkContext},
+    config::SinkConfig,
     sinks::{greptimedb::metrics::config::GreptimeDBMetricsConfig, util::test::load_sink},
     test_util::{
-        components::{run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         trace_init,
     },
 };
 use chrono::{DateTime, Duration, Utc};
-use futures::stream;
+use futures::{stream, FutureExt};
 use vector_lib::{
     event::{Event, Metric, MetricKind, MetricValue},
     metric_tags,
@@ -22,8 +22,8 @@ async fn test_greptimedb_sink() {
         std::env::var("GREPTIMEDB_ENDPOINT").unwrap_or_else(|_| "localhost:4001".to_owned())
     );
 
-    let (config, _) = load_sink::<GreptimeDBMetricsConfig>(&cfg).unwrap();
-    let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
+    let config = load_sink::<GreptimeDBMetricsConfig>(&cfg).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let query_client = query_client();
 
@@ -42,7 +42,7 @@ async fn test_greptimedb_sink() {
     let events: Vec<_> = (0..10)
         .map(|idx| create_event("my_counter", idx, base_time))
         .collect();
-    run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
 
     let query_response = query_client
         .get(format!(
@@ -78,8 +78,8 @@ new_naming = true
         std::env::var("GREPTIMEDB_ENDPOINT").unwrap_or_else(|_| "localhost:4001".to_owned())
     );
 
-    let (config, _) = load_sink::<GreptimeDBMetricsConfig>(&cfg).unwrap();
-    let (sink, _hc) = config.build(SinkContext::default()).await.unwrap();
+    let config = load_sink::<GreptimeDBMetricsConfig>(&cfg).unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let query_client = query_client();
 
@@ -98,7 +98,7 @@ new_naming = true
     let events: Vec<_> = (0..10)
         .map(|idx| create_event("my_counter_new", idx, base_time))
         .collect();
-    run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &SINK_TAGS).await;
 
     let query_response = query_client
         .get(format!(

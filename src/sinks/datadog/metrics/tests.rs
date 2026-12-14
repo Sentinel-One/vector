@@ -1,4 +1,4 @@
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use indoc::indoc;
 use vector_lib::finalization::{BatchNotifier, BatchStatus};
 
@@ -7,9 +7,9 @@ use crate::{
     common::datadog,
     config::{SinkConfig, SinkContext},
     extra_context::ExtraContext,
-    sinks::util::test::load_sink_with_context,
+    sinks::util::test::load_sink,
     test_util::{
-        components::{run_and_assert_sink_compliance, SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
         next_addr, random_metrics_with_stream,
     },
 };
@@ -19,14 +19,11 @@ use super::config::DatadogMetricsConfig;
 #[tokio::test]
 async fn global_options() {
     let config = "";
-    let cx = SinkContext {
-        extra_context: ExtraContext::single_value(datadog::Options {
-            api_key: Some("global-key".to_string().into()),
-            ..Default::default()
-        }),
-        ..SinkContext::default()
-    };
-    let (mut config, cx) = load_sink_with_context::<DatadogMetricsConfig>(config, cx).unwrap();
+    let extra_context = ExtraContext::single_value(datadog::Options {
+        api_key: Some("global-key".to_string().into()),
+        ..Default::default()
+    });
+    let mut config = load_sink::<DatadogMetricsConfig>(config).unwrap();
 
     let addr = next_addr();
     // Swap out the endpoint so we can force send it
@@ -34,7 +31,12 @@ async fn global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| {
+        config.build(SinkContext {
+            extra_context,
+            ..cx
+        })
+    });
 
     let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
     tokio::spawn(server);
@@ -42,7 +44,7 @@ async fn global_options() {
     let (batch, receiver) = BatchNotifier::new_with_receiver();
     let (_expected, events) = random_metrics_with_stream(10, Some(batch), None);
 
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     assert_eq!(receiver.await, BatchStatus::Delivered);
 
@@ -64,14 +66,11 @@ async fn override_global_options() {
         "#};
 
     // Set a global key option, which should be overridden by the option in the component configuration.
-    let cx = SinkContext {
-        extra_context: ExtraContext::single_value(datadog::Options {
-            api_key: Some("global-key".to_string().into()),
-            ..Default::default()
-        }),
-        ..SinkContext::default()
-    };
-    let (mut config, cx) = load_sink_with_context::<DatadogMetricsConfig>(config, cx).unwrap();
+    let extra_context = ExtraContext::single_value(datadog::Options {
+        api_key: Some("global-key".to_string().into()),
+        ..Default::default()
+    });
+    let mut config = load_sink::<DatadogMetricsConfig>(config).unwrap();
 
     let addr = next_addr();
     // Swap out the endpoint so we can force send it
@@ -79,7 +78,12 @@ async fn override_global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| {
+        config.build(SinkContext {
+            extra_context,
+            ..cx
+        })
+    });
 
     let (rx, _trigger, server) = test_server(addr, ApiStatus::OKv1);
     tokio::spawn(server);
@@ -87,7 +91,7 @@ async fn override_global_options() {
     let (batch, receiver) = BatchNotifier::new_with_receiver();
     let (_expected, events) = random_metrics_with_stream(10, Some(batch), None);
 
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     assert_eq!(receiver.await, BatchStatus::Delivered);
 

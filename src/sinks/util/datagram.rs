@@ -4,12 +4,11 @@ use std::path::PathBuf;
 use bytes::BytesMut;
 use futures::{stream::BoxStream, StreamExt};
 use futures_util::stream::Peekable;
+use metrics::Counter;
 use tokio::net::UdpSocket;
 #[cfg(unix)]
 use tokio::net::UnixDatagram;
 use tokio_util::codec::Encoder;
-use vector_lib::internal_event::RegisterInternalEvent;
-use vector_lib::internal_event::{ByteSize, BytesSent, InternalEventHandle};
 use vector_lib::EstimatedJsonEncodedSizeOf;
 
 use crate::{
@@ -32,7 +31,7 @@ pub async fn send_datagrams<E: Encoder<Event, Error = vector_lib::codecs::encodi
     mut socket: DatagramSocket,
     transformer: &Transformer,
     encoder: &mut E,
-    bytes_sent: &<BytesSent as RegisterInternalEvent>::Handle,
+    bytes_sent: &Counter,
 ) {
     while let Some(mut event) = input.next().await {
         let byte_size = event.estimated_json_encoded_size_of();
@@ -59,7 +58,7 @@ pub async fn send_datagrams<E: Encoder<Event, Error = vector_lib::codecs::encodi
                     byte_size,
                 });
 
-                bytes_sent.emit(ByteSize(bytes.len()));
+                bytes_sent.increment(bytes.len() as u64);
                 finalizers.update_status(EventStatus::Delivered);
             }
             Err(error) => {

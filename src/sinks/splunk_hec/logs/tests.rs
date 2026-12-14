@@ -1281,7 +1281,8 @@ async fn batch_header_field_excluded_from_body_raw_endpoint() {
         addr
     );
 
-    let (config, cx) = load_sink::<HecLogsSinkConfig>(&config_toml).unwrap();
+    let config = load_sink::<HecLogsSinkConfig>(&config_toml).unwrap();
+    let cx = SinkContext::default();
     let (sink, _) = config.build(cx).await.unwrap();
 
     let (rx, _trigger, server) = build_test_server(addr);
@@ -1321,7 +1322,8 @@ async fn batch_header_field_excluded_from_body_event_endpoint() {
         addr
     );
 
-    let (config, cx) = load_sink::<HecLogsSinkConfig>(&config_toml).unwrap();
+    let config = load_sink::<HecLogsSinkConfig>(&config_toml).unwrap();
+    let cx = SinkContext::default();
     let (sink, _) = config.build(cx).await.unwrap();
 
     let (rx, _trigger, server) = build_test_server(addr);
@@ -1347,7 +1349,8 @@ async fn batch_header_field_excluded_from_body_event_endpoint() {
 async fn run_and_collect_auth_tokens(config_toml: &str, events: Vec<Event>) -> Vec<http::HeaderValue> {
     let addr = next_addr();
     let config_toml = config_toml.replace("{addr}", &addr.to_string());
-    let (config, cx) = load_sink::<HecLogsSinkConfig>(&config_toml).unwrap();
+    let config = load_sink::<HecLogsSinkConfig>(&config_toml).unwrap();
+    let cx = SinkContext::default();
     let (sink, _) = config.build(cx).await.unwrap();
 
     let (rx, _trigger, server) = build_test_server(addr);

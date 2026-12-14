@@ -241,7 +241,7 @@ mod tests {
 #[cfg(feature = "humio-integration-tests")]
 mod integration_tests {
     use chrono::{TimeZone, Utc};
-    use futures::{future::ready, stream};
+    use futures::{future::ready, stream, FutureExt};
     use indoc::indoc;
     use serde::Deserialize;
     use serde_json::{json, Value as JsonValue};
@@ -250,11 +250,11 @@ mod integration_tests {
 
     use super::*;
     use crate::{
-        config::{log_schema, SinkConfig, SinkContext},
+        config::{log_schema, SinkConfig},
         event::LogEvent,
         sinks::util::Compression,
         test_util::{
-            components::{run_and_assert_sink_compliance, HTTP_SINK_TAGS},
+            components::{build_run_and_assert_sink_compliance, sink_context, HTTP_SINK_TAGS},
             random_string,
         },
     };
@@ -267,13 +267,11 @@ mod integration_tests {
     async fn humio_insert_message() {
         wait_ready().await;
 
-        let cx = SinkContext::default();
-
         let repo = create_repository().await;
 
         let config = config(&repo.default_ingest_token);
 
-        let (sink, _) = config.build(cx).await.unwrap();
+        let sink = sink_context().then(|cx| config.build(cx));
 
         let message = random_string(100);
         let host = "192.168.1.1".to_string();
@@ -283,7 +281,8 @@ mod integration_tests {
         let ts = Utc.timestamp_nanos(Utc::now().timestamp_millis() * 1_000_000 + 132_456);
         event.insert(log_schema().timestamp_key_target_path().unwrap(), ts);
 
-        run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+        build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS)
+            .await;
 
         let entry = find_entry(repo.name.as_str(), message.as_str()).await;
 
@@ -311,18 +310,17 @@ mod integration_tests {
     async fn humio_insert_source() {
         wait_ready().await;
 
-        let cx = SinkContext::default();
-
         let repo = create_repository().await;
 
         let mut config = config(&repo.default_ingest_token);
         config.source = Template::try_from("/var/log/syslog".to_string()).ok();
 
-        let (sink, _) = config.build(cx).await.unwrap();
+        let sink = sink_context().then(|cx| config.build(cx));
 
         let message = random_string(100);
         let event = LogEvent::from(message.clone());
-        run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+        build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS)
+            .await;
 
         let entry = find_entry(repo.name.as_str(), message.as_str()).await;
 
@@ -347,7 +345,7 @@ mod integration_tests {
             let mut config = config(&repo.default_ingest_token);
             config.event_type = Template::try_from("json".to_string()).ok();
 
-            let (sink, _) = config.build(SinkContext::default()).await.unwrap();
+            let sink = sink_context().then(|cx| config.build(cx));
 
             let message = random_string(100);
             let mut event = LogEvent::from(message.clone());
@@ -355,7 +353,8 @@ mod integration_tests {
             // https://docs.humio.com/ingesting-data/parsers/built-in-parsers/#json
             event.insert("@timestamp", Utc::now().to_rfc3339());
 
-            run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+            build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS)
+                .await;
 
             let entry = find_entry(repo.name.as_str(), message.as_str()).await;
 
@@ -373,12 +372,13 @@ mod integration_tests {
         {
             let config = config(&repo.default_ingest_token);
 
-            let (sink, _) = config.build(SinkContext::default()).await.unwrap();
+            let sink = sink_context().then(|cx| config.build(cx));
 
             let message = random_string(100);
             let event = LogEvent::from(message.clone());
 
-            run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+            build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS)
+                .await;
 
             let entry = find_entry(repo.name.as_str(), message.as_str()).await;
 

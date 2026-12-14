@@ -1,5 +1,4 @@
 mod bytes_received;
-mod bytes_sent;
 pub mod cached_event;
 pub mod component_events_dropped;
 mod events_received;
@@ -13,7 +12,6 @@ use std::ops::{Add, AddAssign};
 pub use metrics::SharedString;
 
 pub use bytes_received::BytesReceived;
-pub use bytes_sent::BytesSent;
 #[allow(clippy::module_name_repetitions)]
 pub use cached_event::{RegisterTaggedInternalEvent, RegisteredEventCache};
 pub use component_events_dropped::{ComponentEventsDropped, INTENTIONAL, UNINTENTIONAL};

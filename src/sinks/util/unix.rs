@@ -1,3 +1,4 @@
+use metrics::Counter;
 use std::{
     io,
     os::fd::{AsFd, BorrowedFd},
@@ -16,11 +17,8 @@ use tokio::{
     time::sleep,
 };
 use tokio_util::codec::Encoder;
+use vector_lib::configurable::configurable_component;
 use vector_lib::json_size::JsonSize;
-use vector_lib::{
-    configurable::configurable_component,
-    internal_event::{BytesSent, Protocol},
-};
 use vector_lib::{ByteSizeOf, EstimatedJsonEncodedSizeOf};
 
 use crate::{
@@ -81,9 +79,10 @@ impl UnixSinkConfig {
             + Sync
             + 'static,
         unix_mode: UnixMode,
+        bytes_sent: Counter,
     ) -> crate::Result<(VectorSink, Healthcheck)> {
         let connector = UnixConnector::new(self.path.clone(), unix_mode);
-        let sink = UnixSink::new(connector.clone(), transformer, encoder);
+        let sink = UnixSink::new(connector.clone(), transformer, encoder, bytes_sent);
         Ok((
             VectorSink::from_event_streamsink(sink),
             Box::pin(async move { connector.healthcheck().await }),
@@ -183,17 +182,24 @@ where
     connector: UnixConnector,
     transformer: Transformer,
     encoder: E,
+    bytes_sent: Counter,
 }
 
 impl<E> UnixSink<E>
 where
     E: Encoder<Event, Error = vector_lib::codecs::encoding::Error> + Clone + Send + Sync,
 {
-    pub const fn new(connector: UnixConnector, transformer: Transformer, encoder: E) -> Self {
+    pub const fn new(
+        connector: UnixConnector,
+        transformer: Transformer,
+        encoder: E,
+        bytes_sent: Counter,
+    ) -> Self {
         Self {
             connector,
             transformer,
             encoder,
+            bytes_sent,
         }
     }
 
@@ -202,7 +208,12 @@ where
             UnixEither::Stream(stream) => stream,
             UnixEither::Datagram(_) => unreachable!("connect is only called with Stream mode"),
         };
-        BytesSink::new(stream, |_| ShutdownCheck::Alive, SocketMode::Unix)
+        BytesSink::new(
+            stream,
+            |_| ShutdownCheck::Alive,
+            SocketMode::Unix,
+            self.bytes_sent.clone(),
+        )
     }
 
     async fn run_internal(self: Box<Self>, input: BoxStream<'_, Event>) -> Result<(), ()> {
@@ -262,7 +273,6 @@ where
     }
 
     async fn run_datagram(self: Box<Self>, input: BoxStream<'_, Event>) -> Result<(), ()> {
-        let bytes_sent = register!(BytesSent::from(Protocol::UNIX));
         let mut input = input.peekable();
 
         let mut encoder = self.encoder.clone();
@@ -279,7 +289,7 @@ where
                 DatagramSocket::Unix(socket, self.connector.path.clone()),
                 &self.transformer,
                 &mut encoder,
-                &bytes_sent,
+                &self.bytes_sent,
             )
             .await;
         }
@@ -300,6 +310,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use futures::FutureExt;
     use tokio::net::UnixListener;
     use vector_lib::codecs::{
         encoding::Framer, BytesEncoder, NewlineDelimitedEncoder, TextSerializerConfig,
@@ -309,7 +320,7 @@ mod tests {
     use crate::{
         codecs::Encoder,
         test_util::{
-            components::{assert_sink_compliance, SINK_TAGS},
+            components::{build_run_and_assert_sink_compliance, sink_context, SINK_TAGS},
             random_lines_with_stream, CountReceiver,
         },
     };
@@ -326,7 +337,8 @@ mod tests {
             .build(
                 Default::default(),
                 Encoder::<()>::new(TextSerializerConfig::default().build().into()),
-                UnixMode::Stream
+                UnixMode::Stream,
+                crate::config::SinkContext::default().bytes_sent
             )
             .unwrap()
             .1
@@ -337,7 +349,8 @@ mod tests {
                 .build(
                     Default::default(),
                     Encoder::<()>::new(TextSerializerConfig::default().build().into()),
-                    UnixMode::Datagram
+                    UnixMode::Datagram,
+                    crate::config::SinkContext::default().bytes_sent
                 )
                 .unwrap()
                 .1
@@ -351,7 +364,8 @@ mod tests {
             .build(
                 Default::default(),
                 Encoder::<()>::new(TextSerializerConfig::default().build().into()),
-                UnixMode::Stream
+                UnixMode::Stream,
+                crate::config::SinkContext::default().bytes_sent
             )
             .unwrap()
             .1
@@ -361,7 +375,8 @@ mod tests {
             .build(
                 Default::default(),
                 Encoder::<()>::new(TextSerializerConfig::default().build().into()),
-                UnixMode::Datagram
+                UnixMode::Datagram,
+                crate::config::SinkContext::default().bytes_sent
             )
             .unwrap()
             .1
@@ -379,23 +394,22 @@ mod tests {
 
         // Set up Sink
         let config = UnixSinkConfig::new(out_path);
-        let (sink, _healthcheck) = config
-            .build(
+
+        // Send the test data
+        let (input_lines, events) = random_lines_with_stream(100, num_lines, None);
+
+        let sink = sink_context().map(|cx| {
+            config.build(
                 Default::default(),
                 Encoder::<Framer>::new(
                     NewlineDelimitedEncoder::default().into(),
                     TextSerializerConfig::default().build().into(),
                 ),
                 UnixMode::Stream,
+                cx.bytes_sent,
             )
-            .unwrap();
-
-        // Send the test data
-        let (input_lines, events) = random_lines_with_stream(100, num_lines, None);
-
-        assert_sink_compliance(&SINK_TAGS, async move { sink.run(events).await })
-            .await
-            .expect("Running sink failed");
+        });
+        build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
         // Wait for output to connect
         receiver.connected().await;
@@ -434,23 +448,22 @@ mod tests {
 
         // Set up Sink
         let config = UnixSinkConfig::new(out_path.clone());
-        let (sink, _healthcheck) = config
-            .build(
+
+        // Send the test data
+        let (input_lines, events) = random_lines_with_stream(100, num_lines, None);
+
+        let sink = sink_context().map(|cx| {
+            config.build(
                 Default::default(),
                 Encoder::<Framer>::new(
                     BytesEncoder.into(),
                     TextSerializerConfig::default().build().into(),
                 ),
                 UnixMode::Datagram,
+                cx.bytes_sent,
             )
-            .unwrap();
-
-        // Send the test data
-        let (input_lines, events) = random_lines_with_stream(100, num_lines, None);
-
-        assert_sink_compliance(&SINK_TAGS, async move { sink.run(events).await })
-            .await
-            .expect("Running sink failed");
+        });
+        build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
         // Receive the data sent by the Sink to the receiver
         let output_lines = handle.await.expect("UDS Datagram receiver failed");

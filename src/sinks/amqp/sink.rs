@@ -1,5 +1,6 @@
 //! The sink for the `AMQP` sink that wires together the main stream that takes the
 //! event and sends it to `AMQP`.
+use metrics::Counter;
 use crate::sinks::prelude::*;
 use lapin::{options::ConfirmSelectOptions, BasicProperties};
 use serde::Serialize;
@@ -33,10 +34,14 @@ pub(super) struct AmqpSink {
     properties: Option<AmqpPropertiesConfig>,
     transformer: Transformer,
     encoder: crate::codecs::Encoder<()>,
+    bytes_sent: Counter,
 }
 
 impl AmqpSink {
-    pub(super) async fn new(config: AmqpSinkConfig) -> crate::Result<Self> {
+    pub(super) async fn new(
+        config: AmqpSinkConfig,
+        bytes_sent: Counter,
+    ) -> crate::Result<Self> {
         let (_, channel) = config
             .connection
             .connect()
@@ -62,6 +67,7 @@ impl AmqpSink {
             properties: config.properties,
             transformer,
             encoder,
+            bytes_sent,
         })
     }
 
@@ -116,6 +122,7 @@ impl AmqpSink {
         };
         let service = ServiceBuilder::new().service(AmqpService {
             channel: Arc::clone(&self.channel),
+            bytes_sent: self.bytes_sent.clone(),
         });
 
         input
@@ -131,7 +138,6 @@ impl AmqpSink {
                 }
             })
             .into_driver(service)
-            .protocol("amqp_0_9_1")
             .run()
             .await
     }

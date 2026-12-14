@@ -124,7 +124,8 @@ async fn start_test(events: Vec<Event>) -> (Vec<Event>, Receiver<(http::request:
         default_api_key = "atoken"
         default_namespace = "foo"
     "#};
-    let (mut config, cx) = load_sink::<DatadogMetricsConfig>(config).unwrap();
+    let mut config = load_sink::<DatadogMetricsConfig>(config).unwrap();
+    let cx = crate::config::SinkContext::default();
 
     let addr = next_addr();
     // Swap out the endpoint so we can force send it
@@ -438,7 +439,8 @@ async fn run_sink() {
     let api_key = std::env::var("TEST_DATADOG_API_KEY").unwrap();
     assert!(!api_key.is_empty(), "$TEST_DATADOG_API_KEY required");
     let config = config.replace("${TEST_DATADOG_API_KEY}", &api_key);
-    let (config, cx) = load_sink::<DatadogMetricsConfig>(config.as_str()).unwrap();
+    let config = load_sink::<DatadogMetricsConfig>(config.as_str()).unwrap();
+    let cx = crate::config::SinkContext::default();
 
     let (sink, _) = config.build(cx).await.unwrap();
     let (batch, receiver) = BatchNotifier::new_with_receiver();

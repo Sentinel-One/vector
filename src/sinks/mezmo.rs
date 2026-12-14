@@ -171,6 +171,7 @@ impl SinkConfig for MezmoConfig {
             request_settings,
             batch_settings.timeout,
             client.clone(),
+            cx.bytes_sent.clone(),
         )
         .sink_map_err(|error| error!(message = "Fatal mezmo sink error.", %error));
 
@@ -418,7 +419,7 @@ mod tests {
 
     #[test]
     fn encode_event() {
-        let (config, _cx) = load_sink::<MezmoConfig>(
+        let config = load_sink::<MezmoConfig>(
             r#"
             api_key = "mylogtoken"
             hostname = "vector"
@@ -465,7 +466,7 @@ mod tests {
         Vec<Vec<String>>,
         mpsc::Receiver<(Parts, bytes::Bytes)>,
     ) {
-        let (mut config, cx) = load_sink::<MezmoConfig>(
+        let mut config = load_sink::<MezmoConfig>(
             r#"
             api_key = "mylogtoken"
             ip = "127.0.0.1"
@@ -475,6 +476,7 @@ mod tests {
         "#,
         )
         .unwrap();
+        let cx = SinkContext::default();
 
         // Make sure we can build the config
         _ = config.build(cx.clone()).await.unwrap();

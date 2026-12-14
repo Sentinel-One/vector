@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use chrono::{TimeZone, Utc};
-use futures::{channel::mpsc::Receiver, stream, StreamExt};
+use futures::{channel::mpsc::Receiver, stream, FutureExt, StreamExt};
 use hyper::StatusCode;
 use indoc::indoc;
 use ordered_float::NotNan;
@@ -18,9 +18,11 @@ use crate::{
     config::{SinkConfig, SinkContext},
     event::{ObjectMap, TraceEvent, Value},
     extra_context::ExtraContext,
-    sinks::util::test::{build_test_server_status, load_sink, load_sink_with_context},
+    sinks::util::test::{build_test_server_status, load_sink},
     test_util::{
-        components::{assert_sink_compliance, run_and_assert_sink_compliance, SINK_TAGS},
+        components::{
+            assert_sink_compliance, build_run_and_assert_sink_compliance, sink_context, SINK_TAGS,
+        },
         map_event_batch_stream, next_addr,
     },
 };
@@ -41,7 +43,8 @@ async fn start_test(
         "#},
             addr
         );
-        let (config, cx) = load_sink::<DatadogTracesConfig>(&config).unwrap();
+        let config = load_sink::<DatadogTracesConfig>(&config).unwrap();
+        let cx = SinkContext::default();
         let (sink, _) = config.build(cx).await.unwrap();
 
         let (rx, _trigger, server) = build_test_server_status(addr, http_status_code);
@@ -316,14 +319,11 @@ async fn global_options() {
     let config = indoc! {r#"
             compression = "none"
         "#};
-    let cx = SinkContext {
-        extra_context: ExtraContext::single_value(datadog::Options {
-            api_key: Some("global-key".to_string().into()),
-            ..Default::default()
-        }),
-        ..SinkContext::default()
-    };
-    let (mut config, cx) = load_sink_with_context::<DatadogTracesConfig>(config, cx).unwrap();
+    let extra_context = ExtraContext::single_value(datadog::Options {
+        api_key: Some("global-key".to_string().into()),
+        ..Default::default()
+    });
+    let mut config = load_sink::<DatadogTracesConfig>(config).unwrap();
 
     let addr = next_addr();
     // Swap out the endpoint so we can force send it
@@ -331,7 +331,12 @@ async fn global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| {
+        config.build(SinkContext {
+            extra_context,
+            ..cx
+        })
+    });
 
     let (rx, _trigger, server) = build_test_server_status(addr, StatusCode::OK);
     tokio::spawn(server);
@@ -339,7 +344,7 @@ async fn global_options() {
     let t = simple_trace_event("a_resource".to_string());
     let events = stream::iter(vec![Event::Trace(t)]);
 
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     let keys = rx
         .take(1)
@@ -360,14 +365,11 @@ async fn override_global_options() {
         "#};
 
     // Set a global key option, which should be overridden by the option in the component configuration.
-    let cx = SinkContext {
-        extra_context: ExtraContext::single_value(datadog::Options {
-            api_key: Some("global-key".to_string().into()),
-            ..Default::default()
-        }),
-        ..SinkContext::default()
-    };
-    let (mut config, cx) = load_sink_with_context::<DatadogTracesConfig>(config, cx).unwrap();
+    let extra_context = ExtraContext::single_value(datadog::Options {
+        api_key: Some("global-key".to_string().into()),
+        ..Default::default()
+    });
+    let mut config = load_sink::<DatadogTracesConfig>(config).unwrap();
 
     let addr = next_addr();
     // Swap out the endpoint so we can force send it
@@ -375,7 +377,12 @@ async fn override_global_options() {
     let endpoint = format!("http://{}", addr);
     config.local_dd_common.endpoint = Some(endpoint.clone());
 
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| {
+        config.build(SinkContext {
+            extra_context,
+            ..cx
+        })
+    });
 
     let (rx, _trigger, server) = build_test_server_status(addr, StatusCode::OK);
     tokio::spawn(server);
@@ -383,7 +390,7 @@ async fn override_global_options() {
     let t = simple_trace_event("a_resource".to_string());
     let events = stream::iter(vec![Event::Trace(t)]);
 
-    run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
 
     let keys = rx
         .take(1)

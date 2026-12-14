@@ -13338,7 +13338,7 @@ dependencies = [
 
 [[package]]
 name = "vector"
-version = "0.44.15"
+version = "0.44.16"
 dependencies = [
  "apache-avro",
  "approx",

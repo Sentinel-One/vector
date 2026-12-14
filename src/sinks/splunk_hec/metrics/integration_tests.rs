@@ -1,6 +1,6 @@
 use std::convert::TryFrom;
 
-use futures::{future::ready, stream};
+use futures::{future::ready, stream, FutureExt};
 use serde_json::Value as JsonValue;
 use vector_lib::lookup::lookup_v2::OptionalValuePath;
 use vector_lib::{
@@ -17,12 +17,12 @@ use crate::{
         splunk_hec::common::integration_test_helpers::{
             get_token, splunk_api_address, splunk_hec_address,
         },
-        util::{BatchConfig, Compression, TowerRequestConfig},
+        util::{http::RequestConfig, BatchConfig, Compression},
     },
     template::Template,
     test_util::components::{
-        run_and_assert_data_volume_sink_compliance, run_and_assert_sink_compliance,
-        DATA_VOLUME_SINK_TAGS, HTTP_SINK_TAGS,
+        build_run_and_assert_sink_compliance, run_and_assert_data_volume_sink_compliance,
+        sink_context, DATA_VOLUME_SINK_TAGS, HTTP_SINK_TAGS,
     },
 };
 
@@ -43,7 +43,7 @@ async fn config() -> HecMetricsSinkConfig {
         source: None,
         compression: Compression::None,
         batch,
-        request: TowerRequestConfig::default(),
+        request: RequestConfig::default(),
         tls: None,
         acknowledgements: Default::default(),
         path: None,
@@ -79,16 +79,14 @@ fn get_counter(batch: BatchNotifier) -> Event {
 
 #[tokio::test]
 async fn splunk_insert_counter_metric() {
-    let cx = SinkContext::default();
-
     let mut config = config().await;
     config.index = Template::try_from("testmetrics".to_string()).ok();
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let event = get_counter(batch.clone());
     drop(batch);
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     assert!(
@@ -144,16 +142,14 @@ async fn splunk_insert_counter_metric_data_volume() {
 
 #[tokio::test]
 async fn splunk_insert_gauge_metric() {
-    let cx = SinkContext::default();
-
     let mut config = config().await;
     config.index = Template::try_from("testmetrics".to_string()).ok();
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let event = get_gauge(batch.clone());
     drop(batch);
-    run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::once(ready(event)), &HTTP_SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     assert!(
@@ -167,11 +163,9 @@ async fn splunk_insert_gauge_metric() {
 
 #[tokio::test]
 async fn splunk_insert_multiple_counter_metrics() {
-    let cx = SinkContext::default();
-
     let mut config = config().await;
     config.index = Template::try_from("testmetrics".to_string()).ok();
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let mut events = Vec::new();
@@ -180,7 +174,7 @@ async fn splunk_insert_multiple_counter_metrics() {
     }
     drop(batch);
 
-    run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     assert!(
@@ -194,11 +188,9 @@ async fn splunk_insert_multiple_counter_metrics() {
 
 #[tokio::test]
 async fn splunk_insert_multiple_gauge_metrics() {
-    let cx = SinkContext::default();
-
     let mut config = config().await;
     config.index = Template::try_from("testmetrics".to_string()).ok();
-    let (sink, _) = config.build(cx).await.unwrap();
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (batch, mut receiver) = BatchNotifier::new_with_receiver();
     let mut events = Vec::new();
@@ -207,7 +199,7 @@ async fn splunk_insert_multiple_gauge_metrics() {
     }
     drop(batch);
 
-    run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, stream::iter(events), &HTTP_SINK_TAGS).await;
     assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
     assert!(

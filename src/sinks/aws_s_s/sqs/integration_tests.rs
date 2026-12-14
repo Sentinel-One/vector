@@ -5,7 +5,7 @@ use aws_sdk_sqs::{types::QueueAttributeName, Client as SqsClient};
 use tokio::time::{sleep, Duration};
 use vector_lib::codecs::TextSerializerConfig;
 
-use crate::config::{SinkConfig, SinkContext};
+use crate::config::SinkConfig;
 use crate::sinks::aws_s_s::sqs::{
     config::{healthcheck, SqsSinkConfig},
     BaseSSSinkConfig,
@@ -15,10 +15,11 @@ use crate::{
     common::sqs::SqsClientBuilder,
     config::ProxyConfig,
     test_util::{
-        components::{run_and_assert_sink_compliance, AWS_SINK_TAGS},
+        components::{build_run_and_assert_sink_compliance, sink_context, AWS_SINK_TAGS},
         random_lines_with_stream, random_string,
     },
 };
+use futures::FutureExt;
 
 fn sqs_address() -> String {
     std::env::var("SQS_ADDRESS").unwrap_or_else(|_| "http://localhost:4566".into())
@@ -71,12 +72,10 @@ async fn sqs_send_message_batch() {
         .await
         .unwrap();
 
-    let cx = SinkContext::default();
-
-    let sink = config.build(cx).await.unwrap().0;
+    let sink = sink_context().then(|cx| config.build(cx));
 
     let (mut input_lines, events) = random_lines_with_stream(100, 10, None);
-    run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
+    build_run_and_assert_sink_compliance(sink, events, &AWS_SINK_TAGS).await;
 
     sleep(Duration::from_secs(1)).await;
 

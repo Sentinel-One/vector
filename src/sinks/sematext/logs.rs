@@ -158,7 +158,7 @@ fn map_timestamp(mut events: EventArray) -> EventArray {
 
 #[cfg(test)]
 mod tests {
-    use futures::StreamExt;
+    use futures::{FutureExt, StreamExt};
     use indoc::indoc;
 
     use super::*;
@@ -166,7 +166,7 @@ mod tests {
         config::SinkConfig,
         sinks::util::test::{build_test_server, load_sink},
         test_util::{
-            components::{self, HTTP_SINK_TAGS},
+            components::{self, sink_context, HTTP_SINK_TAGS},
             next_addr, random_lines_with_stream,
         },
     };
@@ -178,26 +178,27 @@ mod tests {
 
     #[tokio::test]
     async fn smoke() {
-        let (mut config, cx) = load_sink::<SematextLogsConfig>(indoc! {r#"
+        let mut config = load_sink::<SematextLogsConfig>(indoc! {r#"
             token = "mylogtoken"
         "#})
         .unwrap();
+        let cx = SinkContext::default();
 
         // Make sure we can build the config
-        _ = config.build(cx.clone()).await.unwrap();
+        _ = config.build(cx).await.unwrap();
 
         let addr = next_addr();
         // Swap out the host so we can force send it
         // to our local server
         config.endpoint = Some(format!("http://{}", addr));
 
-        let (sink, _) = config.build(cx).await.unwrap();
+        let sink = sink_context().then(|cx| config.build(cx));
 
         let (mut rx, _trigger, server) = build_test_server(addr);
         tokio::spawn(server);
 
         let (expected, events) = random_lines_with_stream(100, 10, None);
-        components::run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
+        components::build_run_and_assert_sink_compliance(sink, events, &HTTP_SINK_TAGS).await;
 
         let output = rx.next().await.unwrap();
 

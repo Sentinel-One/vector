@@ -2,6 +2,7 @@
 //! See <https://cloud.google.com/chronicle/docs/reference/ingestion-api#unstructuredlogentries>
 //! for more information.
 use bytes::{Bytes, BytesMut};
+use metrics::Counter;
 
 use futures_util::{future::BoxFuture, task::Poll};
 use goauth::scopes::Scope;
@@ -254,7 +255,7 @@ impl SinkConfig for ChronicleUnstructuredConfig {
 
         let healthcheck = build_healthcheck(client.clone(), &healthcheck_endpoint, creds.clone())?;
         creds.spawn_regenerate_token(&APP_INFO);
-        let sink = self.build_sink(client, endpoint, creds)?;
+        let sink = self.build_sink(client, endpoint, creds, cx.bytes_sent.clone())?;
 
         Ok((sink, healthcheck))
     }
@@ -277,6 +278,7 @@ impl ChronicleUnstructuredConfig {
         client: HttpClient,
         base_url: String,
         creds: GcpAuthenticator,
+        bytes_sent: Counter,
     ) -> crate::Result<VectorSink> {
         use crate::sinks::util::service::ServiceBuilderExt;
 
@@ -288,11 +290,11 @@ impl ChronicleUnstructuredConfig {
 
         let svc = ServiceBuilder::new()
             .settings(request, GcsRetryLogic)
-            .service(ChronicleService::new(client, base_url, creds));
+            .service(ChronicleService::new(client, base_url, creds, bytes_sent));
 
         let request_settings = ChronicleRequestBuilder::new(self)?;
 
-        let sink = ChronicleSink::new(svc, request_settings, partitioner, batch_settings, "http");
+        let sink = ChronicleSink::new(svc, request_settings, partitioner, batch_settings);
 
         Ok(VectorSink::from_event_streamsink(sink))
     }
@@ -520,14 +522,21 @@ pub struct ChronicleService {
     client: HttpClient,
     base_url: String,
     creds: GcpAuthenticator,
+    bytes_sent: Counter,
 }
 
 impl ChronicleService {
-    pub const fn new(client: HttpClient, base_url: String, creds: GcpAuthenticator) -> Self {
+    pub const fn new(
+        client: HttpClient,
+        base_url: String,
+        creds: GcpAuthenticator,
+        bytes_sent: Counter,
+    ) -> Self {
         Self {
             client,
             base_url,
             creds,
+            bytes_sent,
         }
     }
 }
@@ -562,6 +571,8 @@ impl Service<ChronicleRequest> for ChronicleService {
         );
 
         let metadata = request.get_metadata().clone();
+        let byte_size = metadata.request_encoded_size();
+        let bytes_sent = self.bytes_sent.clone();
 
         let mut http_request = builder.body(Body::from(request.body)).unwrap();
         self.creds.apply(&mut http_request);
@@ -572,6 +583,7 @@ impl Service<ChronicleRequest> for ChronicleService {
                 Ok(response) => {
                     let status = response.status();
                     if status.is_success() {
+                        bytes_sent.increment(byte_size as u64);
                         Ok(GcsResponse {
                             inner: response,
                             metadata,
@@ -595,7 +607,7 @@ mod integration_tests {
     use super::*;
     use crate::test_util::{
         components::{
-            run_and_assert_sink_compliance, run_and_assert_sink_error, COMPONENT_ERROR_TAGS,
+            build_run_and_assert_sink_compliance, run_and_assert_sink_error, COMPONENT_ERROR_TAGS,
             SINK_TAGS,
         },
         random_events_with_stream, random_string, trace_init,
@@ -634,7 +646,7 @@ mod integration_tests {
         trace_init();
 
         let log_type = random_string(10);
-        let (sink, healthcheck) =
+        let (_, healthcheck) =
             config_build(&log_type, "/home/vector/scripts/integration/gcp/auth.json")
                 .await
                 .expect("Building sink failed");
@@ -643,7 +655,8 @@ mod integration_tests {
 
         let (batch, mut receiver) = BatchNotifier::new_with_receiver();
         let (input, events) = random_events_with_stream(100, 100, Some(batch));
-        run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
+        let sink = config_build(&log_type, "/home/vector/scripts/integration/gcp/auth.json");
+        build_run_and_assert_sink_compliance(sink, events, &SINK_TAGS).await;
         assert_eq!(receiver.try_recv(), Ok(BatchStatus::Delivered));
 
         let response = pull_messages(&log_type).await;
