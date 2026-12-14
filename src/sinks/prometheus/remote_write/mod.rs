@@ -12,11 +12,15 @@ use crate::sinks::{
     util::buffer::metrics::{MetricNormalize, MetricSet},
 };
 
+mod bucket;
 mod config;
+mod conflict;
 mod request_builder;
 mod service;
 mod sink;
 
+#[cfg(test)]
+mod conflict_tests;
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +40,7 @@ enum Errors {
 #[derive(Clone, Eq, Hash, PartialEq)]
 struct PartitionKey {
     tenant_id: Option<String>,
+    bucket: Option<u32>,
 }
 
 #[derive(Default)]

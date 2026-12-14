@@ -8,7 +8,11 @@ use hyper::client::HttpConnector;
 use hyper_openssl::HttpsConnector;
 use hyper_proxy::ProxyConnector;
 use prost::Message;
-use tonic::{body::BoxBody, IntoRequest};
+use tonic::{
+    body::BoxBody,
+    metadata::{AsciiMetadataKey, AsciiMetadataValue},
+    IntoRequest,
+};
 use tower::Service;
 use tracing::warn;
 use vector_lib::request_metadata::{GroupedCountByteSize, MetaDescriptive, RequestMetadata};
@@ -22,10 +26,14 @@ use crate::{
     Error,
 };
 
+/// A gRPC metadata entry sent with every request.
+pub(super) type MetadataHeader = (AsciiMetadataKey, AsciiMetadataValue);
+
 #[derive(Clone)]
 pub struct VectorService {
     pub client: proto_vector::Client<HyperSvc>,
     auth: Option<Arc<AuthState>>,
+    headers: Arc<[MetadataHeader]>,
     bytes_sent: Counter,
 }
 
@@ -72,6 +80,7 @@ impl VectorService {
         uri: Uri,
         compression: bool,
         auth: Option<VectorSinkAuthConfig>,
+        headers: Arc<[MetadataHeader]>,
         bytes_sent: Counter,
     ) -> crate::Result<Self> {
         let mut proto_client = proto_vector::Client::new(HyperSvc {
@@ -94,6 +103,7 @@ impl VectorService {
         Ok(Self {
             client: proto_client,
             auth,
+            headers,
             bytes_sent,
         })
     }
@@ -134,10 +144,13 @@ impl Service<VectorRequest> for VectorService {
 
             // Inject auth token on every call so a rotated token is always used.
             if let Some(auth) = &service.auth {
-                let bearer = auth.bearer_token().map_err(|message| {
-                    VectorSinkError::AuthTokenUnavailable { message }
-                })?;
+                let bearer = auth
+                    .bearer_token()
+                    .map_err(|message| VectorSinkError::AuthTokenUnavailable { message })?;
                 request.metadata_mut().insert("authorization", bearer);
+            }
+            for (key, value) in service.headers.iter() {
+                request.metadata_mut().insert(key.clone(), value.clone());
             }
 
             service

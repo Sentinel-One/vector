@@ -88,3 +88,51 @@ impl InternalEvent for PrometheusNormalizationError {
         });
     }
 }
+
+/// Samples a remote write receiver rejected in a 409 response, by reason.
+#[derive(Debug)]
+pub struct PrometheusRemoteWriteRejectedSamples<'a> {
+    pub reason: &'a str,
+    pub count: u64,
+}
+
+impl InternalEvent for PrometheusRemoteWriteRejectedSamples<'_> {
+    fn emit(self) {
+        // The receiver's reason text is free-form, so the metric tag uses a fixed set of values.
+        let reason_tag = match self.reason {
+            "out of order sample" => "out_of_order",
+            "duplicate sample for timestamp" => "duplicate",
+            "out of bounds" => "out_of_bounds",
+            "too old sample" => "too_old",
+            _ => "other",
+        };
+        warn!(
+            message = "Receiver rejected samples.",
+            reason = %self.reason,
+            count = %self.count,
+            internal_log_rate_limit = true,
+        );
+        counter!(
+            "remote_write_rejected_samples_total",
+            "reason" => reason_tag,
+        )
+        .increment(self.count);
+    }
+}
+
+/// A 409 response from a remote write receiver that is not only out-of-order rejections, so the
+/// request is dropped. Carries the start of the body, to show what the receiver rejected.
+#[derive(Debug)]
+pub struct PrometheusRemoteWriteUnclassifiedConflict<'a> {
+    pub body: &'a str,
+}
+
+impl InternalEvent for PrometheusRemoteWriteUnclassifiedConflict<'_> {
+    fn emit(self) {
+        warn!(
+            message = "Receiver conflict is not only out-of-order samples; dropping the request.",
+            body = %self.body,
+            internal_log_rate_limit = true,
+        );
+    }
+}

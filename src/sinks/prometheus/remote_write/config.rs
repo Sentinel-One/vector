@@ -1,4 +1,4 @@
-use http::Uri;
+use http::{HeaderName, Uri};
 use snafu::prelude::*;
 
 use crate::{
@@ -6,12 +6,14 @@ use crate::{
     sinks::{
         prelude::*,
         prometheus::PrometheusRemoteWriteAuth,
-        util::{auth::Auth, http::http_response_retry_logic},
+        util::{adaptive_concurrency::AdaptiveConcurrencyLimitLayer, auth::Auth},
         UriParseSnafu,
     },
 };
 
 use super::{
+    bucket::{BucketConfig, BucketConfigError, OrderedByBucketLayer},
+    conflict::RemoteWriteRetryLogic,
     service::{build_request, RemoteWriteService},
     sink::{PrometheusRemoteWriteDefaultBatchSettings, RemoteWriteSink},
 };
@@ -85,13 +87,24 @@ pub struct RemoteWriteConfig {
 
     /// The tenant ID to send.
     ///
-    /// If set, a header named `X-Scope-OrgID` is added to outgoing requests with the value of this setting.
+    /// If set, a header named by `tenant_header` is added to outgoing requests with the value of this setting.
     ///
     /// This may be used by Cortex or other remote services to identify the tenant making the request.
     #[serde(default)]
     #[configurable(metadata(docs::examples = "my-domain"))]
     #[configurable(metadata(docs::advanced))]
     pub tenant_id: Option<Template>,
+
+    /// The name of the header that carries `tenant_id`.
+    #[serde(default = "default_tenant_header")]
+    #[derivative(Default(value = "default_tenant_header()"))]
+    #[configurable(metadata(docs::examples = "THANOS-TENANT"))]
+    #[configurable(metadata(docs::advanced))]
+    pub tenant_header: String,
+
+    #[configurable(derived)]
+    #[configurable(metadata(docs::advanced))]
+    pub bucket: Option<BucketConfig>,
 
     #[configurable(derived)]
     pub tls: Option<TlsConfig>,
@@ -119,6 +132,10 @@ pub struct RemoteWriteConfig {
     pub compression: Compression,
 }
 
+fn default_tenant_header() -> String {
+    "X-Scope-OrgID".to_string()
+}
+
 const fn default_compression() -> Compression {
     Compression::Snappy
 }
@@ -134,6 +151,7 @@ impl SinkConfig for RemoteWriteConfig {
 
     async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
         let endpoint = self.endpoint.parse::<Uri>().context(UriParseSnafu)?;
+        let tenant_header = HeaderName::try_from(self.tenant_header.as_str())?;
         let tls_settings = TlsSettings::from_options(self.tls.as_ref())?;
         let request_settings = self.request.into_settings();
         let buckets = self.buckets.clone();
@@ -181,19 +199,41 @@ impl SinkConfig for RemoteWriteConfig {
         )
         .boxed();
 
+        let bucket = self.bucket.clone().map(BucketConfig::build).transpose()?;
+        if bucket.is_some() && request_settings.concurrency.is_none() {
+            return Err(BucketConfigError::AdaptiveConcurrency.into());
+        }
+
         let service = RemoteWriteService {
             endpoint,
             client,
             auth,
             compression: self.compression,
             bytes_sent: cx.bytes_sent.clone(),
+            tenant_header,
+            bucket_header: bucket.as_ref().and_then(|settings| settings.header.clone()),
         };
+        // The stack `settings()` builds, with per-bucket ordering between the concurrency limit
+        // and the retries: a retried request must hold back the newer requests of its bucket.
+        let retry_logic = RemoteWriteRetryLogic;
         let service = ServiceBuilder::new()
-            .settings(request_settings, http_response_retry_logic())
+            .rate_limit(
+                request_settings.rate_limit_num,
+                request_settings.rate_limit_duration,
+            )
+            .layer(AdaptiveConcurrencyLimitLayer::new(
+                request_settings.concurrency,
+                request_settings.adaptive_concurrency,
+                retry_logic,
+            ))
+            .layer(OrderedByBucketLayer)
+            .retry(request_settings.retry_policy(retry_logic))
+            .timeout(request_settings.timeout)
             .service(service);
 
         let sink = RemoteWriteSink {
             tenant_id: self.tenant_id.clone(),
+            bucket,
             compression: self.compression,
             aggregate: self.batch.aggregate,
             batch_settings: self
@@ -222,8 +262,16 @@ async fn healthcheck(
     auth: Option<Auth>,
 ) -> crate::Result<()> {
     let body = bytes::Bytes::new();
-    let request =
-        build_request(http::Method::GET, &endpoint, compression, body, None, auth).await?;
+    let request = build_request(
+        http::Method::GET,
+        &endpoint,
+        compression,
+        body,
+        None,
+        None,
+        auth,
+    )
+    .await?;
     let response = client.send(request).await?;
 
     match response.status() {
