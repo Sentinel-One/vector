@@ -14,6 +14,12 @@ fn main() {
         .build_client(true)
         .build_server(std::env::var_os("CARGO_FEATURE_TEST_SERVER").is_some())
         .protoc_arg("--experimental_allow_proto3_optional")
-        .compile_with_config(prost_build, &[proto], &["proto"])
+        // Do not rely on protoc's bundled well-known types: CI's protoc has none, so they come
+        // from the repo's vendored copy, as in the root build.rs.
+        .compile_with_config(
+            prost_build,
+            &[proto],
+            &["proto", "../../../proto/third-party"],
+        )
         .expect("could not compile beam.proto");
 }
