@@ -224,7 +224,7 @@ impl SinkConfig for RemoteWriteConfig {
             .layer(AdaptiveConcurrencyLimitLayer::new(
                 request_settings.concurrency,
                 request_settings.adaptive_concurrency,
-                retry_logic.clone(),
+                retry_logic,
             ))
             .layer(OrderedByBucketLayer)
             .retry(request_settings.retry_policy(retry_logic))
