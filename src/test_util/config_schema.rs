@@ -34,7 +34,7 @@ pub fn assert_config_schema_snapshot<T: Configurable + 'static>(snapshot_path: &
     // snapshot back can be off by one ULP on large bounds like 2^53 - 1.
     let actual = serde_json::to_string_pretty(&actual).expect("schema serializes") + "\n";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(snapshot_path);
-    if std::env::var_os(UPDATE_ENV).is_some() {
+    if std::env::var_os(UPDATE_ENV).is_some_and(|value| value == "1") {
         std::fs::write(&path, actual).expect("snapshot writes");
     } else {
         let expected = std::fs::read_to_string(&path)

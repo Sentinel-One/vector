@@ -169,10 +169,12 @@ where
     fn read(&self) -> TokenRead<V> {
         let raw = std::fs::read_to_string(&self.path)
             .map_err(|err| format!("failed to read token file '{}': {err}", self.path))?;
-        let token = raw.trim();
-        format!("Bearer {token}")
-            .parse::<V>()
-            .map_err(|err| format!("token file contains invalid characters: {err}"))
+        match raw.trim() {
+            "" => Err(format!("token file '{}' is empty", self.path)),
+            token => format!("Bearer {token}")
+                .parse::<V>()
+                .map_err(|err| format!("token file contains invalid characters: {err}")),
+        }
     }
 }
 
@@ -346,6 +348,24 @@ mod tests {
         assert_eq!(
             state.bearer_token().unwrap().to_str().unwrap(),
             "Bearer rotated-token"
+        );
+    }
+
+    #[test]
+    fn bearer_token_file_with_only_whitespace_returns_empty_error_with_path() {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        write!(f, " \n").unwrap();
+        let path = f.path().to_str().unwrap().to_owned();
+
+        let state = AuthState::from_config(AuthTokenConfig::File {
+            path: path.clone().into(),
+            reload_interval: Duration::ZERO,
+        })
+        .unwrap();
+
+        assert_eq!(
+            state.bearer_token().unwrap_err(),
+            format!("token file '{path}' is empty")
         );
     }
 

@@ -91,7 +91,7 @@ impl fmt::Display for SocketListenAddr {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::SocketAddr(ref addr) => addr.fmt(f),
-            Self::SystemdFd(offset) => write!(f, "systemd socket #{}", offset),
+            Self::SystemdFd(offset) => write!(f, "systemd socket #{}", offset + 1),
         }
     }
 }
@@ -207,5 +207,11 @@ mod test {
                 addr
             );
         }
+    }
+
+    #[test]
+    fn systemd_fd_displays_the_one_based_number_used_in_config() {
+        let addr = SocketListenAddr::try_from("systemd#3".to_owned()).unwrap();
+        assert_eq!(addr.to_string(), "systemd socket #3");
     }
 }
