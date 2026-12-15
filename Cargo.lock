@@ -13671,6 +13671,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_with",
+ "similar-asserts",
  "snafu 0.7.5",
  "toml",
  "tracing 0.1.41",

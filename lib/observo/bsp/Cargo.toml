@@ -55,3 +55,4 @@ serde_json.workspace = true
 serde_yaml.workspace = true
 tracing-subscriber = { version = "0.3.19", default-features = false, features = ["registry"] }
 tracing-test = { version = "0.2.5", features = ["no-env-filter"] }
+vector-config = { path = "../../vector-config", default-features = false, features = ["test"] }

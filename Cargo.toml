@@ -475,6 +475,7 @@ tonic-build = { workspace = true, optional = true }
 openssl-src = { version = "300", default-features = false, features = ["force-engine", "legacy"] }
 
 [dev-dependencies]
+vector-config = { workspace = true, features = ["test"] }
 assert_matches = { version = "1.5" }
 tracing-test = { version = "0.2.5", features = ["no-env-filter"] }
 futures-util = "0.3.31"
