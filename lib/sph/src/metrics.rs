@@ -35,15 +35,17 @@ pub(crate) enum ProtocolError {
     EmptyMessage,
     EmptyData,
     OpenAtHalfClose,
+    MessageTooLarge,
 }
 
 impl ProtocolError {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::DataAfterClose,
         Self::CloseAfterClose,
         Self::EmptyMessage,
         Self::EmptyData,
         Self::OpenAtHalfClose,
+        Self::MessageTooLarge,
     ];
 
     const fn label(self) -> &'static str {
@@ -53,6 +55,7 @@ impl ProtocolError {
             Self::EmptyMessage => "empty_message",
             Self::EmptyData => "empty_data",
             Self::OpenAtHalfClose => "open_batch_at_half_close",
+            Self::MessageTooLarge => "message_too_large",
         }
     }
 
@@ -63,6 +66,7 @@ impl ProtocolError {
             Self::EmptyMessage => "message carries neither data nor close",
             Self::EmptyData => "data carries no payload",
             Self::OpenAtHalfClose => "the peer stopped sending with the batch still open",
+            Self::MessageTooLarge => "a message is larger than `max_message_size`",
         }
     }
 }

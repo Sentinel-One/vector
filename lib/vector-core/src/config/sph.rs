@@ -13,6 +13,10 @@ const fn default_reply_routers() -> NonZeroUsize {
     NonZeroUsize::new(2).unwrap()
 }
 
+const fn default_max_message_size() -> NonZeroUsize {
+    NonZeroUsize::new(4 * 1024 * 1024).unwrap()
+}
+
 const fn default_reply_timeout() -> Duration {
     Duration::from_secs(2)
 }
@@ -42,6 +46,15 @@ pub struct SphConfig {
     /// peers' streams.
     #[serde(default = "default_reply_routers")]
     pub reply_routers: NonZeroUsize,
+
+    /// The largest message, in bytes, that sph accepts from a peer.
+    ///
+    /// A larger message cannot be read, so it ends the stream with `OUT_OF_RANGE` and abandons the
+    /// stream's open batches. The peer must not retry that event: it fails the same way every
+    /// time. The peer sidelines it and resends only the other open batches.
+    #[serde(default = "default_max_message_size")]
+    #[configurable(metadata(docs::type_unit = "bytes"))]
+    pub max_message_size: NonZeroUsize,
 
     /// How long a reply may wait for room in a peer's reply queue.
     ///

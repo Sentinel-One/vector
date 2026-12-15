@@ -8,6 +8,11 @@ import "opentelemetry/proto/trace/v1/trace.proto";
 
 // A peer health-checks a pipeline by sending only a Close (for a batch id it never sent data for):
 // the reply is a Close when a source holds the token, NOT_FOUND otherwise.
+//
+// A Message larger than sph's `max_message_size` (4 MiB by default) ends the stream with
+// OUT_OF_RANGE, and every batch open on it is abandoned without a Close. Do not retry: the same
+// event fails the same way every time. Sideline the oversized event, then resend the other open
+// batches on a new stream.
 service Sph {
   rpc Process(stream Message) returns (stream Message);
 }

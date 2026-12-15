@@ -1092,3 +1092,44 @@ fn sph_sink_with_a_blocking_memory_buffer_is_accepted() {
         Vec::<String>::new()
     );
 }
+
+#[tokio::test]
+async fn message_over_max_message_size_fails_the_stream_and_is_counted() {
+    let (topology, address) = start(&format!(
+        r#"max_message_size = 1024
+
+[sources.in]
+type = "sph"
+tokens = ["{TOKEN}"]
+
+[sinks.out]
+type = "sph"
+inputs = ["in"]
+"#
+    ))
+    .await;
+    let before = tagged_counter("sph_protocol_errors", "reason", "message_too_large");
+
+    let small = process(
+        address,
+        Some(TOKEN),
+        vec![log("b1", &"x".repeat(900)), close("b1")],
+    )
+    .await
+    .unwrap();
+    let error = process(
+        address,
+        Some(TOKEN),
+        vec![log("b2", &"x".repeat(2000)), close("b2")],
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(of_batch(&small, "b1"), vec!["data", "close"]);
+    assert_eq!(error.code(), Code::OutOfRange);
+    assert_eq!(
+        tagged_counter("sph_protocol_errors", "reason", "message_too_large") - before,
+        1.0
+    );
+    topology.stop().await;
+}

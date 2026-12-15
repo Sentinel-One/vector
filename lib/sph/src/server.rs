@@ -81,6 +81,7 @@ impl SphServer {
         let local_addr = listener.local_addr().context(LocalAddrSnafu)?;
         let metrics = Metrics::new();
         let capacity = config.queue_capacity.get();
+        let max_message_size = config.max_message_size.get();
         let (returns, returned) = mpsc::channel(capacity);
         let registry = Arc::new(Registry::new(capacity, returns));
         // Routers share one queue, so one stuck on a slow peer holds up only the array in hand.
@@ -99,7 +100,7 @@ impl SphServer {
         let (shutdown, shutdown_rx) = oneshot::channel();
         let server = tokio::spawn(async move {
             let served = Server::builder()
-                .add_service(SphService::new(service))
+                .add_service(SphService::new(service).max_decoding_message_size(max_message_size))
                 .serve_with_incoming_shutdown(listener.accept_stream(), shutdown_rx.map(|_| ()))
                 .await;
             if let Err(error) = served {
@@ -398,8 +399,7 @@ impl Connection {
                     }
                     message = inbound.next(), if inbound_open && self.forwarding.is_none() => match message {
                         Some(Ok(message)) => self.handle(message).await,
-                        // A message tonic cannot decode, such as one over its size limit.
-                        Some(Err(status)) => Step::End(End::Fail(status)),
+                        Some(Err(status)) => self.unreadable(status),
                         None => {
                             inbound_open = false;
                             self.close_open_batches();
@@ -433,6 +433,23 @@ impl Connection {
             })) => self.data(batch_id, payload),
             Some(Msg::Close(_)) => self.close(batch_id).await,
         }
+    }
+
+    /// A message tonic could not read. Only an oversized one is the peer's doing; the rest are
+    /// transport failures, such as the peer resetting the stream.
+    fn unreadable(&self, status: Status) -> Step {
+        if status.code() == Code::OutOfRange {
+            self.metrics.protocol_error(ProtocolError::MessageTooLarge);
+            warn!(
+                message = "Peer sent a message larger than max_message_size; failing its stream.",
+                peer = ?self.conn.peer,
+                source = %self.source.component,
+                batches = self.batches.len(),
+                %status,
+                internal_log_rate_limit = true,
+            );
+        }
+        Step::End(End::Fail(status))
     }
 
     fn protocol_error(&self, error: ProtocolError) -> Step {
