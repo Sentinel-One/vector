@@ -1,12 +1,11 @@
-use ::sph::ReturnSender;
+use ::sph::{ReturnSender, SinkCounters};
 use async_trait::async_trait;
 use futures::{future, stream::BoxStream, FutureExt, StreamExt};
+use metrics::counter;
 use vector_lib::{
     configurable::configurable_component,
     event::{EventArray, EventContainer},
-    internal_event::{CountByteSize, EventsSent, InternalEventHandle as _, Output},
     sink::StreamSink,
-    EstimatedJsonEncodedSizeOf,
 };
 
 use crate::{
@@ -35,7 +34,11 @@ impl SinkConfig for SphSinkConfig {
     async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
         let handle = crate::sph::handle(&cx.extra_context, &cx.globals)?;
         let sink = SphSink {
-            returns: handle.register_sink(cx.bytes_sent.clone()),
+            returns: handle.register_sink(SinkCounters {
+                bytes_sent: cx.bytes_sent.clone(),
+                events_sent: counter!("component_sent_events_total"),
+                event_bytes_sent: counter!("component_sent_event_bytes_total"),
+            }),
         };
         Ok((VectorSink::Stream(Box::new(sink)), future::ok(()).boxed()))
     }
@@ -58,17 +61,16 @@ struct SphSink {
 #[async_trait]
 impl StreamSink<EventArray> for SphSink {
     async fn run(self: Box<Self>, mut input: BoxStream<'_, EventArray>) -> Result<(), ()> {
-        let events_sent = register!(EventsSent::from(Output(None)));
         let mut result = Ok(());
         while let Some(array) = input.next().await {
-            let count = array.len();
-            let size = array.estimated_json_encoded_size_of();
-            if self.returns.send(array).await.is_err() {
-                error!(message = "Sph stopped; dropping events.", count);
+            if let Err(array) = self.returns.send(array).await {
+                error!(
+                    message = "Sph stopped; dropping events.",
+                    count = array.len()
+                );
                 result = Err(());
                 break;
             }
-            events_sent.emit(CountByteSize(count, size));
         }
         result
     }
@@ -97,5 +99,57 @@ mod tests {
         let (_sink, _healthcheck) = SphSinkConfig::default().build(cx).await.unwrap();
 
         assert_eq!(crate::test_util::components::sent_bytes_total(), Some(0.0));
+    }
+
+    #[tokio::test]
+    async fn sent_events_series_exists_at_zero_after_build() {
+        crate::test_util::components::init_test();
+        let cx = SinkContext {
+            globals: vector_lib::config::GlobalOptions {
+                sph: Some(toml::from_str("address = \"127.0.0.1:0\"").unwrap()),
+                ..Default::default()
+            },
+            ..SinkContext::default()
+        };
+
+        let (_sink, _healthcheck) = SphSinkConfig::default().build(cx).await.unwrap();
+
+        let sent_events: Vec<_> = vector_lib::metrics::Controller::get()
+            .unwrap()
+            .capture_metrics()
+            .into_iter()
+            .filter(|metric| metric.name() == "component_sent_events_total")
+            .map(|metric| metric.value().clone())
+            .collect();
+        assert_eq!(
+            sent_events,
+            vec![vector_lib::event::MetricValue::Counter { value: 0.0 }]
+        );
+    }
+
+    #[tokio::test]
+    async fn sent_event_bytes_series_exists_at_zero_after_build() {
+        crate::test_util::components::init_test();
+        let cx = SinkContext {
+            globals: vector_lib::config::GlobalOptions {
+                sph: Some(toml::from_str("address = \"127.0.0.1:0\"").unwrap()),
+                ..Default::default()
+            },
+            ..SinkContext::default()
+        };
+
+        let (_sink, _healthcheck) = SphSinkConfig::default().build(cx).await.unwrap();
+
+        let sent_event_bytes: Vec<_> = vector_lib::metrics::Controller::get()
+            .unwrap()
+            .capture_metrics()
+            .into_iter()
+            .filter(|metric| metric.name() == "component_sent_event_bytes_total")
+            .map(|metric| metric.value().clone())
+            .collect();
+        assert_eq!(
+            sent_event_bytes,
+            vec![vector_lib::event::MetricValue::Counter { value: 0.0 }]
+        );
     }
 }

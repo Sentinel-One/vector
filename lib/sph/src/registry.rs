@@ -78,8 +78,19 @@ pub(crate) struct Registry {
     returns: mpsc::Sender<Returned>,
 }
 
-/// An array handed back by a sink, with the sink's `component_sent_bytes_total` counter.
-pub(crate) type Returned = (EventArray, Counter);
+/// An array handed back by a sink, with the sink's counters.
+pub(crate) type Returned = (EventArray, Arc<SinkCounters>);
+
+/// A sink's sent-data counters. Sph sends what the sink hands back, so it counts for the sink: only
+/// replies queued to the peer, never dropped events.
+pub struct SinkCounters {
+    /// The sink's `component_sent_bytes_total`, from `SinkContext::bytes_sent`.
+    pub bytes_sent: Counter,
+    /// The sink's `component_sent_events_total`.
+    pub events_sent: Counter,
+    /// The sink's `component_sent_event_bytes_total`: the estimated JSON size of the events.
+    pub event_bytes_sent: Counter,
+}
 
 impl Registry {
     pub(crate) fn new(queue_capacity: usize, returns: mpsc::Sender<Returned>) -> Self {
@@ -132,14 +143,14 @@ fn bearer_token(header: &str) -> Option<&str> {
 /// A sink's way back to sph.
 pub struct ReturnSender {
     returns: mpsc::Sender<Returned>,
-    bytes_sent: Counter,
+    counters: Arc<SinkCounters>,
 }
 
 impl ReturnSender {
     /// Gives the array back once sph has stopped.
     pub async fn send(&self, array: EventArray) -> Result<(), EventArray> {
         self.returns
-            .send((array, self.bytes_sent.clone()))
+            .send((array, Arc::clone(&self.counters)))
             .await
             .map_err(|error| error.0 .0)
     }
@@ -211,12 +222,10 @@ impl SphHandle {
     }
 
     /// Events sent here go back, as `Data`, to the stream of the first live batch they belong to.
-    /// `bytes_sent` is the sink's `component_sent_bytes_total`: sph sends the bytes, so it counts
-    /// them for the sink once a reply is queued to the peer.
-    pub fn register_sink(&self, bytes_sent: Counter) -> ReturnSender {
+    pub fn register_sink(&self, counters: SinkCounters) -> ReturnSender {
         ReturnSender {
             returns: self.0.returns.clone(),
-            bytes_sent,
+            counters: Arc::new(counters),
         }
     }
 

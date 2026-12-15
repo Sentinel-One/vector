@@ -1133,3 +1133,68 @@ inputs = ["in"]
     );
     topology.stop().await;
 }
+
+#[tokio::test]
+async fn sink_counts_only_the_events_it_returns_as_sent_events() {
+    let (topology, address) = start(&format!(
+        r#"
+[sources.in]
+type = "sph"
+tokens = ["{TOKEN}"]
+
+[sinks.counted]
+type = "sph"
+inputs = ["in"]
+"#
+    ))
+    .await;
+    let before = tagged_counter("component_sent_events_total", "component_id", "counted");
+
+    let replies = process(
+        address,
+        Some(TOKEN),
+        vec![log("b1", "one"), gauge("b1"), log("b1", "two"), close("b1")],
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(of_batch(&replies, "b1"), vec!["data", "data", "close"]);
+    assert_eq!(
+        tagged_counter("component_sent_events_total", "component_id", "counted") - before,
+        2.0
+    );
+    topology.stop().await;
+}
+
+#[tokio::test]
+async fn sink_counts_event_bytes_only_for_the_events_it_returns() {
+    let (topology, address) = start(&format!(
+        r#"
+[sources.in]
+type = "sph"
+tokens = ["{TOKEN}"]
+
+[sinks.sized]
+type = "sph"
+inputs = ["in"]
+"#
+    ))
+    .await;
+    let event_bytes =
+        || tagged_counter("component_sent_event_bytes_total", "component_id", "sized");
+    let before = event_bytes();
+
+    let rejected = process(address, Some(TOKEN), vec![gauge("b1"), close("b1")])
+        .await
+        .unwrap();
+    let after_rejected = event_bytes();
+    let returned = process(address, Some(TOKEN), vec![log("b2", "one"), close("b2")])
+        .await
+        .unwrap();
+
+    assert_eq!(rejected, vec![closed("b1", close::Status::Rejected)]);
+    assert_eq!(after_rejected, before);
+    assert_eq!(of_batch(&returned, "b2"), vec!["data", "close"]);
+    assert_ne!(event_bytes(), after_rejected);
+    topology.stop().await;
+}

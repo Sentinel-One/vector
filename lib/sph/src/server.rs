@@ -16,7 +16,6 @@ use futures::{
     stream::FuturesUnordered,
     FutureExt, Stream, StreamExt, TryFutureExt, TryStreamExt,
 };
-use metrics::Counter;
 use prost::Message as _;
 use snafu::{ResultExt, Snafu};
 use tokio::{
@@ -33,6 +32,7 @@ use vector_core::{
     config::SphConfig,
     event::{Event, EventContainer},
     tls::{MaybeTlsConnectInfo, MaybeTlsSettings, TlsError},
+    EstimatedJsonEncodedSizeOf,
 };
 
 use crate::{
@@ -45,7 +45,7 @@ use crate::{
         sph_server::{Sph, SphServer as SphService},
         Close, Data, Message,
     },
-    registry::{Registry, Returned, SourceSlot, SphHandle},
+    registry::{Registry, Returned, SinkCounters, SourceSlot, SphHandle},
 };
 
 #[derive(Debug, Snafu)]
@@ -608,9 +608,9 @@ impl Connection {
 type ReturnQueue = tokio::sync::Mutex<mpsc::Receiver<Returned>>;
 
 async fn route(returned: Arc<ReturnQueue>, metrics: Metrics) {
-    while let Some((array, bytes_sent)) = next_returned(&returned).await {
+    while let Some((array, counters)) = next_returned(&returned).await {
         for event in array.into_events() {
-            route_event(event, &metrics, &bytes_sent).await;
+            route_event(event, &metrics, &counters).await;
         }
     }
 }
@@ -622,7 +622,7 @@ async fn next_returned(returned: &ReturnQueue) -> Option<Returned> {
 }
 
 /// Merged events can belong to several batches; the first one whose stream is still alive gets it.
-async fn route_event(mut event: Event, metrics: &Metrics, bytes_sent: &Counter) {
+async fn route_event(mut event: Event, metrics: &Metrics, counters: &SinkCounters) {
     let finalizers = event.take_finalizers();
     let tags: Vec<&BatchTag> = finalizers
         .batch_tags()
@@ -641,19 +641,26 @@ async fn route_event(mut event: Event, metrics: &Metrics, bytes_sent: &Counter) 
                 _ => EventStatus::Delivered,
             }
         }
-        Some(batch) => match convert::into_data(event) {
-            None => {
+        Some(batch) => match (
+            event.estimated_json_encoded_size_of(),
+            convert::into_data(event),
+        ) {
+            (_, None) => {
                 metrics.dropped(DropReason::UnsupportedType);
                 EventStatus::Rejected
             }
-            Some(data) => {
+            (event_bytes, Some(data)) => {
                 let size = data.encoded_len();
                 let reply = Message {
                     batch_id: batch.batch_id.clone(),
                     msg: Some(Msg::Data(data)),
                 };
                 if batch.conn.reply(reply).await {
-                    bytes_sent.increment(size as u64);
+                    counters.bytes_sent.increment(size as u64);
+                    counters.events_sent.increment(1);
+                    counters
+                        .event_bytes_sent
+                        .increment(event_bytes.get() as u64);
                     if !batch.replied.swap(true, Ordering::Relaxed) {
                         metrics.time_to_first_event(batch.started.elapsed());
                     }
