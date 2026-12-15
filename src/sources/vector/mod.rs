@@ -355,7 +355,7 @@ impl SourceConfig for VectorConfig {
         let log_namespace = cx.log_namespace(self.log_namespace);
 
         let auth = match self.auth.as_ref() {
-            Some(cfg) => Some(cfg.build().await?),
+            Some(cfg) => Some(cfg.build(&crate::app_info()).await?),
             None => None,
         };
         let auth_metrics = auth.as_ref().map(|_| AuthMetrics::new());
@@ -426,6 +426,141 @@ mod test {
     }
 
     #[test]
+    fn generated_config_schema_unchanged_from_snapshot() {
+        crate::test_util::config_schema::assert_config_schema_snapshot::<VectorConfig>(
+            "tests/data/config_schema/vector_source.json",
+        );
+    }
+
+    /// Each case is `(yaml_auth_block, expected_auth_json)`. The expected JSON is also fed back
+    /// in as JSON and TOML configs, so all three formats must keep accepting the same shape.
+    #[test]
+    fn auth_config_yaml_toml_json_shapes_round_trip_unchanged() {
+        let cases = [
+            (
+                r#"
+                pub_key:
+                  type: inline
+                  value: "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----"
+                algorithms: [RS256, PS512, ES384]
+                issuer: https://issuer.example
+                audience: [aud-a, aud-b]
+                membership_claim: site_ids
+                value_path:
+                  default: .site_id
+                  log: .log_site
+                  metric_tag: site_tag
+                  trace: .trace_site
+                require_token: false
+                "#,
+                serde_json::json!({
+                    "pub_key": {
+                        "type": "inline",
+                        "value": "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----"
+                    },
+                    "algorithms": ["RS256", "PS512", "ES384"],
+                    "issuer": "https://issuer.example",
+                    "audience": ["aud-a", "aud-b"],
+                    "membership_claim": "site_ids",
+                    "value_path": {
+                        "default": ".site_id",
+                        "log": ".log_site",
+                        "metric_tag": "site_tag",
+                        "trace": ".trace_site"
+                    },
+                    "require_token": false
+                }),
+            ),
+            (
+                r#"
+                pub_key:
+                  type: file
+                  path: /etc/vector/jwt.pub
+                "#,
+                serde_json::json!({
+                    "pub_key": { "type": "file", "path": "/etc/vector/jwt.pub" },
+                    "require_token": true
+                }),
+            ),
+            (
+                r#"
+                tls_cert:
+                  type: file
+                  path: /etc/pki/jwt.crt
+                membership_claim:
+                  claim: roles
+                  pattern: "^tenant:([^:]+)$"
+                "#,
+                serde_json::json!({
+                    "tls_cert": { "type": "file", "path": "/etc/pki/jwt.crt" },
+                    "membership_claim": { "claim": "roles", "pattern": "^tenant:([^:]+)$" },
+                    "require_token": true
+                }),
+            ),
+            (
+                r#"
+                jwks:
+                  jwks_url: https://idp.example/certs
+                "#,
+                serde_json::json!({
+                    "jwks": {
+                        "jwks_url": "https://idp.example/certs",
+                        "refresh_interval_secs": 86400,
+                        "fetch_timeout_secs": 60,
+                        "min_reactive_refresh_secs": 900
+                    },
+                    "require_token": true
+                }),
+            ),
+            (
+                r#"
+                jwks:
+                  jwks_url: https://idp.example/certs
+                  refresh_interval_secs: 600
+                  fetch_timeout_secs: 5
+                  min_reactive_refresh_secs: 30
+                issuer: https://idp.example
+                "#,
+                serde_json::json!({
+                    "jwks": {
+                        "jwks_url": "https://idp.example/certs",
+                        "refresh_interval_secs": 600,
+                        "fetch_timeout_secs": 5,
+                        "min_reactive_refresh_secs": 30
+                    },
+                    "issuer": "https://idp.example",
+                    "require_token": true
+                }),
+            ),
+        ];
+
+        for (yaml_auth, expected) in cases {
+            let yaml_auth = yaml_auth
+                .lines()
+                .map(|line| format!("  {line}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let from_yaml: VectorConfig =
+                serde_yaml::from_str(&format!("address: 0.0.0.0:6000\nauth:\n{yaml_auth}"))
+                    .unwrap_or_else(|error| panic!("YAML rejected ({error}):\n{yaml_auth}"));
+            let from_json: VectorConfig = serde_json::from_value(
+                serde_json::json!({ "address": "0.0.0.0:6000", "auth": expected }),
+            )
+            .unwrap_or_else(|error| panic!("JSON rejected ({error}):\n{expected}"));
+            let toml_config = toml::to_string(
+                &serde_json::json!({ "address": "0.0.0.0:6000", "auth": expected }),
+            )
+            .unwrap();
+            let from_toml: VectorConfig = toml::from_str(&toml_config)
+                .unwrap_or_else(|error| panic!("TOML rejected ({error}):\n{toml_config}"));
+
+            assert_eq!(serde_json::to_value(&from_yaml.auth).unwrap(), expected);
+            assert_eq!(serde_json::to_value(&from_json.auth).unwrap(), expected);
+            assert_eq!(serde_json::to_value(&from_toml.auth).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn output_schema_definition_vector_namespace() {
         let config = VectorConfig::default();
 
@@ -488,9 +623,7 @@ mod auth_unit_tests {
     }
 
     fn make_auth_ctx(values: &[&str]) -> AuthContext {
-        AuthContext {
-            allowed_values: Some(values.iter().map(|s| s.to_string()).collect()),
-        }
+        AuthContext::with_allowed_values(Some(values.iter().map(|s| s.to_string()).collect()))
     }
 
     fn compile(vp: AuthValuePath) -> CompiledValuePath {

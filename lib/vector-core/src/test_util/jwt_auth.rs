@@ -1,12 +1,17 @@
-//! Shared JWT auth test helpers used by `sources/util/jwt_auth` unit tests
+//! Shared JWT auth test helpers used by `jwt_auth::server` unit tests
 //! and `sources/vector` integration tests.
 
+// Test helpers panic on setup failure by design.
+#![allow(clippy::missing_panics_doc)]
+
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+use vector_common::AppInfo;
 
-use crate::sources::util::jwt_auth::{
+use crate::jwt_auth::server::{
     Auth, AuthConfig, Authority, AuthorityData, MembershipClaimConfig,
 };
 
@@ -85,7 +90,7 @@ pub fn now_secs() -> u64 {
 /// Default claims: `sub="test-subject"`, `exp=now+1h`,
 /// `site_ids=["site-123","site-456"]`. Values in `extra` are merged in
 /// last and override the defaults.
-pub fn make_token(extra: HashMap<&str, serde_json::Value>) -> String {
+pub fn make_token<S: BuildHasher>(extra: HashMap<&str, serde_json::Value, S>) -> String {
     let mut claims = serde_json::Map::new();
     claims.insert("sub".into(), serde_json::json!("test-subject"));
     claims.insert("exp".into(), serde_json::json!(now_secs() + 3600));
@@ -101,6 +106,13 @@ pub fn bearer(token: &str) -> String {
     format!("Bearer {token}")
 }
 
+pub fn test_app_info() -> AppInfo {
+    AppInfo {
+        name: "vector-test",
+        version: "0.0.0".to_string(),
+    }
+}
+
 /// Build an `Auth` from the test public key with optional issuer/audience.
 pub async fn build_auth(issuer: Option<&str>, audience: Option<Vec<&str>>) -> Auth {
     AuthConfig {
@@ -108,13 +120,13 @@ pub async fn build_auth(issuer: Option<&str>, audience: Option<Vec<&str>>) -> Au
             value: TEST_PUBLIC_KEY.to_string(),
         }),
         issuer: issuer.map(str::to_string),
-        audience: audience.map(|v| v.iter().map(|s| s.to_string()).collect()),
+        audience: audience.map(|v| v.into_iter().map(str::to_string).collect()),
         membership_claim: Some(MembershipClaimConfig::Identity("site_ids".to_string())),
         value_path: None,
         algorithms: None,
         require_token: true,
     }
-    .build()
+    .build(&test_app_info())
     .await
     .unwrap()
 }

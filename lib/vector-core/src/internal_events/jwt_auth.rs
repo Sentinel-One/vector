@@ -1,11 +1,11 @@
 use std::borrow::Cow;
 
 use metrics::counter;
-use vector_lib::internal_event::InternalEvent;
-use vector_lib::internal_event::{error_stage, error_type};
+use crate::internal_event::InternalEvent;
+use crate::internal_event::{error_stage, error_type};
 
 /// Fixed set of JWT rejection reasons; each maps to a log/error `message` and a
-/// snake_case metric `tag`.
+/// `snake_case` metric `tag`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JwtRejection {
     /// `require_token` is set but no `authorization` header was present.
@@ -56,7 +56,7 @@ impl JwtRejection {
         }
     }
 
-    /// Low-cardinality snake_case metric label.
+    /// Low-cardinality `snake_case` metric label.
     pub const fn tag(self) -> &'static str {
         match self {
             Self::MissingToken => "missing_token",

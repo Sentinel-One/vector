@@ -23,6 +23,9 @@ pub mod bleed_probe;
 pub mod components;
 
 #[cfg(test)]
+pub mod config_schema;
+
+#[cfg(test)]
 pub mod http;
 
 #[cfg(test)]
@@ -32,7 +35,7 @@ pub mod metrics;
 pub mod mock;
 
 #[cfg(all(test, feature = "sources-vector"))]
-pub mod jwt_auth;
+pub use vector_lib::test_util::jwt_auth;
 
 pub mod stats;
 

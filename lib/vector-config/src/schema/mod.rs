@@ -9,3 +9,6 @@ pub use self::helpers::*;
 pub mod visitors;
 
 pub mod parser;
+
+#[cfg(feature = "test")]
+pub mod snapshot;

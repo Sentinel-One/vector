@@ -1,6 +1,6 @@
 pub mod adaptive_concurrency;
 pub mod auth;
-pub mod jwt_auth;
+pub use vector_lib::jwt_auth::client as jwt_auth;
 // https://github.com/mcarton/rust-derivative/issues/112
 #[allow(clippy::non_canonical_clone_impl)]
 pub mod batch;
@@ -49,7 +49,6 @@ pub use builder::SinkBuilderExt;
 pub use compressor::Compressor;
 pub use compressor::Decompressor;
 pub use jwt_auth::AuthTokenConfig;
-#[cfg(any(feature = "sinks-vector", feature = "sources-bsp"))]
 pub use jwt_auth::{AuthState, AuthToken};
 pub use normalizer::Normalizer;
 pub use rejection_report::{emit_rejection_error, RejectionContext, RejectionReport};

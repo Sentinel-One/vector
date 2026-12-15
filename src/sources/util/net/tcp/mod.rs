@@ -8,11 +8,7 @@ use ipnet::IpNet;
 use listenfd::ListenFd;
 use smallvec::SmallVec;
 use socket2::SockRef;
-use tokio::{
-    io::AsyncWriteExt,
-    net::{TcpListener, TcpStream},
-    time::sleep,
-};
+use tokio::{io::AsyncWriteExt, net::TcpStream, time::sleep};
 use tokio_util::codec::{Decoder, FramedRead};
 use tracing::Instrument;
 use vector_lib::codecs::StreamDecodingError;
@@ -37,32 +33,12 @@ use crate::{
     shutdown::ShutdownSignal,
     sources::util::AfterReadExt,
     tcp::TcpKeepaliveConfig,
-    tls::{CertificateMetadata, MaybeTlsIncomingStream, MaybeTlsListener, MaybeTlsSettings},
+    tls::{CertificateMetadata, MaybeTlsIncomingStream, MaybeTlsSettings},
     SourceSender,
 };
 pub use vector_lib::net::*;
 
 pub const MAX_IN_FLIGHT_EVENTS_TARGET: usize = 100_000;
-
-pub async fn try_bind_tcp_listener(
-    addr: SocketListenAddr,
-    mut listenfd: ListenFd,
-    tls: &MaybeTlsSettings,
-    allowlist: Option<Vec<IpNet>>,
-) -> crate::Result<MaybeTlsListener> {
-    match addr {
-        SocketListenAddr::SocketAddr(addr) => tls.bind(&addr).await.map_err(Into::into),
-        SocketListenAddr::SystemdFd(offset) => match listenfd.take_tcp_listener(offset)? {
-            Some(listener) => TcpListener::from_std(listener)
-                .map(Into::into)
-                .map_err(Into::into),
-            None => {
-                Err(io::Error::new(io::ErrorKind::AddrInUse, "systemd fd already consumed").into())
-            }
-        },
-    }
-    .map(|listener| listener.with_allowlist(allowlist))
-}
 
 pub trait TcpSource: Clone + Send + Sync + 'static
 where

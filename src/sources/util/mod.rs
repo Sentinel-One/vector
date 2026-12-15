@@ -2,7 +2,7 @@
 #[cfg(feature = "sources-http_server")]
 mod body_decoding;
 #[cfg(feature = "sources-vector")]
-pub mod jwt_auth;
+pub use vector_lib::jwt_auth::server as jwt_auth;
 pub mod decompression;
 mod encoding_config;
 #[cfg(all(unix, feature = "sources-dnstap"))]

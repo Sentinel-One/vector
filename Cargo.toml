@@ -103,6 +103,7 @@ members = [
   ".",
   "lib/codecs",
   "lib/observo/azs",
+  "lib/observo/bsp",
   "lib/observo/chkpts",
   "lib/observo/lext",
   "lib/observo/scol",
@@ -234,6 +235,7 @@ wasserglas.workspace = true
 
 # Internal libs
 azs = { path = "lib/observo/azs", optional = true }
+bsp = { path = "lib/observo/bsp", optional = true }
 scol = { path = "lib/observo/scol", optional = true }
 lext = { path = "lib/observo/lext", optional = true }
 lv3 = { path = "lib/observo/lv3", optional = true }
@@ -332,7 +334,6 @@ prost-types = { workspace = true, optional = true }
 # GCP
 goauth = { version = "0.14.0", optional = true }
 smpl_jwt = { version = "0.8.0", default-features = false, optional = true }
-jsonwebtoken = { workspace = true, optional = true }
 object_store = { workspace = true, optional = true }
 
 # AMQP
@@ -474,6 +475,7 @@ tonic-build = { workspace = true, optional = true }
 openssl-src = { version = "300", default-features = false, features = ["force-engine", "legacy"] }
 
 [dev-dependencies]
+vector-config = { workspace = true, features = ["test"] }
 assert_matches = { version = "1.5" }
 tracing-test = { version = "0.2.5", features = ["no-env-filter"] }
 futures-util = "0.3.31"
@@ -701,7 +703,7 @@ sources-prometheus-remote-write = ["sinks-prometheus", "sources-utils-http", "ve
 sources-prometheus-pushgateway = ["sinks-prometheus", "sources-utils-http", "vector-lib/prometheus"]
 sources-pulsar = ["dep:apache-avro", "dep:pulsar"]
 sources-redis = ["dep:redis"]
-sources-bsp = ["sources-utils-net", "dep:tonic", "dep:prost", "dep:prost-types", "protobuf-build"]
+sources-bsp = ["sources-utils-net", "dep:bsp"]
 sources-socket = ["sources-utils-net", "tokio-util/net"]
 sources-splunk_hec = ["dep:roaring", "sources-utils-http-encoding"]
 sources-statsd = ["sources-utils-net", "tokio-util/net"]
@@ -724,7 +726,7 @@ sources-wef = ["dep:wef"]
 sources-windows_event_log = ["dep:windows", "dep:quick-xml", "dep:governor"]
 sources-windows_event_log-integration-tests = ["sources-windows_event_log"]
 
-sources-vector = ["dep:prost", "dep:tonic", "dep:jsonwebtoken", "dep:arc-swap", "protobuf-build"]
+sources-vector = ["dep:prost", "dep:tonic", "protobuf-build"]
 
 # Transforms
 transforms = ["transforms-logs", "transforms-metrics"]
@@ -1036,6 +1038,7 @@ observo = [
 ]
 observo-test = [
   "observo",
+  "bsp/test-scenarios",
   "scol/test-scenarios",
   "lv3/test-scenarios",
   "ssa/test-scenarios",

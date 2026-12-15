@@ -11,12 +11,13 @@ use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, TokenData, Val
 use openssl::x509::X509;
 use regex::Regex;
 use serde_json::Value;
-use vector_lib::configurable::configurable_component;
-use vector_lib::event::Event;
+use vector_common::AppInfo;
+use vector_config::configurable_component;
+use crate::event::Event;
 use vrl::path::{parse_target_path, OwnedTargetPath};
 
 use crate::http::HttpClient;
-use crate::internal_events::{JwtAuthError, JwtAuthSuccess, JwtRejection};
+use crate::internal_events::jwt_auth::{JwtAuthError, JwtAuthSuccess, JwtRejection};
 
 /// Shorthand for the decoded JWT claims map used throughout this module.
 type Claims = serde_json::Map<String, Value>;
@@ -97,6 +98,8 @@ impl MembershipClaim {
     }
 
     /// Extract the allowed-values set from a decoded token's claims map.
+    ///
+    /// # Errors
     ///
     /// Returns `Err(InvalidToken)` if the named claim is absent, has the wrong
     /// type (`Identity` requires a JSON array; `Regexp` requires a JSON string),
@@ -410,7 +413,7 @@ impl From<AuthAlgorithm> for Algorithm {
 
 /// Default allowlist: full RSA family.
 ///
-/// Covers all real-world IdPs using RSA public keys. EC variants (`ES*`) are
+/// Covers all real-world identity providers using RSA public keys. EC variants (`ES*`) are
 /// intentionally excluded from the default — they require the `jwks` authority
 /// and must be opted into explicitly so that existing static-PEM configurations
 /// are not silently affected.
@@ -471,18 +474,18 @@ impl Authority {
     /// For static variants this is a synchronous PEM parse. For [`Self::Jwks`]
     /// this performs the initial HTTPS fetch and spawns the background
     /// refresh task — fail-fast if the endpoint is unreachable.
-    async fn build_key_store(&self) -> crate::Result<KeyStore> {
+    async fn build_key_store(&self, app_info: &AppInfo) -> vector_common::Result<KeyStore> {
         match self {
             Authority::PublicKey(pk) => Self::static_key_from_pem(&pk.load("pub_key")?),
             Authority::TlsCert(cert) => {
                 let pem = Self::extract_public_key_pem_from_cert_pem(&cert.load("tls_cert")?)?;
                 Self::static_key_from_pem(&pem)
             }
-            Authority::Jwks(cfg) => Ok(KeyStore::Jwks(JwksCache::new(cfg).await?)),
+            Authority::Jwks(cfg) => Ok(KeyStore::Jwks(JwksCache::new(cfg, app_info).await?)),
         }
     }
 
-    fn static_key_from_pem(pem: &str) -> crate::Result<KeyStore> {
+    fn static_key_from_pem(pem: &str) -> vector_common::Result<KeyStore> {
         let key = DecodingKey::from_rsa_pem(pem.as_bytes())
             .map_err(|error| format!("Failed to parse RSA public key PEM: {error}"))?;
         Ok(KeyStore::Static(Arc::new(key)))
@@ -497,33 +500,30 @@ impl Authority {
     fn build_validation(
         &self,
         algorithms: Option<&[AuthAlgorithm]>,
-    ) -> crate::Result<Validation> {
-        match self {
-            Authority::Jwks(_) => {
-                if algorithms.is_some() {
-                    return Err(
-                        "auth.algorithms is not applicable with `jwks` authority; \
-                         accepted algorithms are derived from the keys published by the \
-                         JWKS endpoint"
-                            .into(),
-                    );
-                }
-                Ok(Validation::new(Algorithm::RS256)) // base for per-alg map; not used directly
+    ) -> vector_common::Result<Validation> {
+        if matches!(self, Authority::Jwks(_)) {
+            if algorithms.is_some() {
+                return Err(
+                    "auth.algorithms is not applicable with `jwks` authority; \
+                     accepted algorithms are derived from the keys published by the \
+                     JWKS endpoint"
+                        .into(),
+                );
             }
-            _ => {
-                let default_algos = default_algorithms();
-                let algos = algorithms.unwrap_or(&default_algos);
-                if algos.is_empty() {
-                    return Err("auth.algorithms must contain at least one algorithm".into());
-                }
-                // Seed with the first algorithm, then overwrite with the full list.
-                // jsonwebtoken checks the token's `alg` header against this list and
-                // rejects anything not present — this is what prevents alg:none and
-                // RS↔HS confusion attacks.
-                let mut v = Validation::new(algos[0].into());
-                v.algorithms = algos.iter().copied().map(Algorithm::from).collect();
-                Ok(v)
+            Ok(Validation::new(Algorithm::RS256)) // base for per-alg map; not used directly
+        } else {
+            let default_algos = default_algorithms();
+            let algos = algorithms.unwrap_or(&default_algos);
+            if algos.is_empty() {
+                return Err("auth.algorithms must contain at least one algorithm".into());
             }
+            // Seed with the first algorithm, then overwrite with the full list.
+            // jsonwebtoken checks the token's `alg` header against this list and
+            // rejects anything not present — this is what prevents alg:none and
+            // RS↔HS confusion attacks.
+            let mut v = Validation::new(algos[0].into());
+            v.algorithms = algos.iter().copied().map(Algorithm::from).collect();
+            Ok(v)
         }
     }
 
@@ -556,7 +556,7 @@ impl Authority {
 
     /// Parse an X.509 certificate PEM and emit a `BEGIN PUBLIC KEY` (SPKI) PEM of its
     /// embedded public key — the form `jsonwebtoken::DecodingKey::from_rsa_pem` accepts.
-    fn extract_public_key_pem_from_cert_pem(cert_pem: &str) -> crate::Result<String> {
+    fn extract_public_key_pem_from_cert_pem(cert_pem: &str) -> vector_common::Result<String> {
         let cert = X509::from_pem(cert_pem.as_bytes())
             .map_err(|error| format!("Failed to parse X.509 certificate PEM: {error}"))?;
         let pubkey = cert
@@ -595,8 +595,8 @@ type KeyMap = BTreeMap<String, DecodingKey>;
 struct JwksCache {
     keys: ArcSwap<KeyMap>,
     fetcher: JwksFetcher,
-    /// Last-refresh timestamp guarding the reactive-refresh cooldown.
-    last_refresh: Mutex<Instant>,
+    /// Last-refresh timestamp guarding the reactive-refresh cooldown; `None` before the first.
+    last_refresh: Mutex<Option<Instant>>,
     min_reactive_refresh: Duration,
 }
 
@@ -604,8 +604,8 @@ impl JwksCache {
     /// Construct, perform the initial fetch (fail-fast), and spawn the
     /// background refresh task. Returns `Arc<Self>` so the refresh task can
     /// hold a `Weak` and self-terminate when the [`Auth`] is dropped.
-    async fn new(cfg: &JwksAuthority) -> crate::Result<Arc<Self>> {
-        let fetcher = JwksFetcher::new(cfg)?;
+    async fn new(cfg: &JwksAuthority, app_info: &AppInfo) -> vector_common::Result<Arc<Self>> {
+        let fetcher = JwksFetcher::new(cfg, app_info)?;
         let initial = fetcher.fetch().await.map_err(|error| {
             format!("auth.jwks: initial fetch from '{}' failed: {error}", cfg.jwks_url)
         })?;
@@ -620,12 +620,12 @@ impl JwksCache {
         let cache = Arc::new(Self {
             keys: ArcSwap::new(Arc::new(initial)),
             fetcher,
-            // Subtract the cooldown so the very first reactive refresh is never
-            // blocked. Without this, a key rotated right before startup would be
-            // unreachable for `min_reactive_refresh_secs` seconds.
-            last_refresh: Mutex::new(
-                Instant::now() - Duration::from_secs(cfg.min_reactive_refresh_secs),
-            ),
+            // `None` so the very first reactive refresh is never blocked. Without this,
+            // a key rotated right before startup would be unreachable for
+            // `min_reactive_refresh_secs` seconds. Do not backdate with
+            // `Instant::now() - cooldown`: it panics when the cooldown reaches past the
+            // monotonic clock's origin (host uptime on macOS/Windows).
+            last_refresh: Mutex::new(None),
             min_reactive_refresh: Duration::from_secs(cfg.min_reactive_refresh_secs),
         });
         Self::spawn_refresher(Arc::downgrade(&cache), Duration::from_secs(cfg.refresh_interval_secs));
@@ -660,14 +660,17 @@ impl JwksCache {
     /// fetch, so a second caller that races past the gate sees the updated
     /// timestamp and returns without firing a duplicate request.
     async fn refresh_if_due(&self) {
-        {
+        let due = {
             let mut last = self.last_refresh.lock().await;
-            if last.elapsed() < self.min_reactive_refresh {
-                return;
+            let due = !last.is_some_and(|at| at.elapsed() < self.min_reactive_refresh);
+            if due {
+                *last = Some(Instant::now());
             }
-            *last = Instant::now();
+            due
+        };
+        if due {
+            self.try_update_keys().await;
         }
-        self.try_update_keys().await;
     }
 
     /// Fetch a fresh key map and atomically swap it in on success.
@@ -679,7 +682,7 @@ impl JwksCache {
             }
             Ok(map) => {
                 self.keys.store(Arc::new(map));
-                *self.last_refresh.lock().await = Instant::now();
+                *self.last_refresh.lock().await = Some(Instant::now());
             }
             Err(error) => {
                 warn!(message = "JWKS refresh failed; keeping previous keys.", %error);
@@ -701,12 +704,12 @@ struct JwksFetcher {
 }
 
 impl JwksFetcher {
-    fn new(cfg: &JwksAuthority) -> crate::Result<Self> {
+    fn new(cfg: &JwksAuthority, app_info: &AppInfo) -> vector_common::Result<Self> {
         let url: http::Uri = cfg.jwks_url.parse().map_err(|error| {
             format!("auth.jwks.jwks_url '{}' is not a valid URL: {error}", cfg.jwks_url)
         })?;
-        let proxy = vector_lib::config::proxy::ProxyConfig::from_env();
-        let client = HttpClient::new(None, &proxy, &crate::app_info())
+        let proxy = crate::config::proxy::ProxyConfig::from_env();
+        let client = HttpClient::new(None, &proxy, app_info)
             .map_err(|error| format!("auth.jwks: failed to build HTTP client: {error}"))?;
         Ok(Self {
             url,
@@ -715,7 +718,7 @@ impl JwksFetcher {
         })
     }
 
-    async fn fetch(&self) -> crate::Result<KeyMap> {
+    async fn fetch(&self) -> vector_common::Result<KeyMap> {
         let request = http::Request::get(&self.url)
             .header(http::header::ACCEPT, "application/json")
             .body(hyper::Body::empty())
@@ -737,10 +740,10 @@ impl JwksFetcher {
         let jwk_set: JwkSet = serde_json::from_slice(&bytes)
             .map_err(|error| format!("JWKS response is not valid JSON: {error}"))?;
 
-        Ok(self.build_key_map(jwk_set))
+        Ok(Self::build_key_map(&jwk_set))
     }
 
-    fn build_key_map(&self, jwk_set: JwkSet) -> KeyMap {
+    fn build_key_map(jwk_set: &JwkSet) -> KeyMap {
         let mut map = KeyMap::new();
         for jwk in &jwk_set.keys {
             // Skip non-signing keys (Keycloak publishes both `enc` and `sig`).
@@ -814,7 +817,11 @@ impl MembershipClaimConfig {
     ///
     /// Validates and compiles the regex pattern once at startup so the hot
     /// path (`MembershipClaim::extract`) never allocates or compiles.
-    pub fn build(&self) -> crate::Result<MembershipClaim> {
+    ///
+    /// # Errors
+    ///
+    /// Fails if the regex `pattern` does not compile.
+    pub fn build(&self) -> vector_common::Result<MembershipClaim> {
         match self {
             Self::Identity(name) => Ok(MembershipClaim::Identity(name.clone())),
             Self::Regexp { claim, pattern } => {
@@ -936,11 +943,15 @@ impl AuthConfig {
     /// authority, build returns an error if the initial fetch fails so that
     /// misconfigurations surface at `vector validate` / source startup
     /// rather than at first-request time.
-    pub async fn build(&self) -> crate::Result<Auth> {
+    ///
+    /// # Errors
+    ///
+    /// Fails on invalid key material or settings, or a failed initial JWKS fetch.
+    pub async fn build(&self, app_info: &AppInfo) -> vector_common::Result<Auth> {
         // Validate config (algorithm/authority compatibility) before any I/O.
         let mut validation = self.authority.build_validation(self.algorithms.as_deref())?;
 
-        let key_store = self.authority.build_key_store().await?;
+        let key_store = self.authority.build_key_store(app_info).await?;
 
         if let Some(issuer) = &self.issuer {
             validation.set_issuer(&[issuer]);
@@ -983,7 +994,7 @@ impl AuthorityData {
     /// Resolve to the PEM string. `kind` is the configuration field name
     /// (`"pub_key"` or `"tls_cert"`) used to make I/O failures point at
     /// the right config field.
-    fn load(&self, kind: &str) -> crate::Result<String> {
+    fn load(&self, kind: &str) -> vector_common::Result<String> {
         match self {
             Self::Inline { value } => Ok(value.clone()),
             Self::File { path } => std::fs::read_to_string(path).map_err(|error| {
@@ -1019,6 +1030,13 @@ pub struct AuthContext {
 }
 
 impl AuthContext {
+    /// Test-only: production contexts come only from [`Auth::authenticate`], so a
+    /// context always reflects a verified token.
+    #[cfg(any(test, feature = "test"))]
+    pub fn with_allowed_values(allowed_values: Option<BTreeSet<String>>) -> Self {
+        Self { allowed_values }
+    }
+
     /// Returns `true` if `value` is present in the token's membership claim.
     ///
     /// Always returns `true` when no membership claim is configured.
@@ -1077,6 +1095,9 @@ impl<'a> EventValidator<'a> {
     /// * `Ok((field_name, field_value))` — the event is authorized. `field_name`
     ///   borrows the user-configured path string from the validator;
     ///   `field_value` is the value extracted from the event.
+    ///
+    /// # Errors
+    ///
     /// * `Err(AuthEventError::AuthorizationMissing)` — the configured field is absent or
     ///   holds a non-string value; the event's identity cannot be determined.
     /// * `Err(AuthEventError::Forbidden)` — the field value is present but not listed
@@ -1096,7 +1117,9 @@ impl<'a> EventValidator<'a> {
     fn read_field<'e>(&self, event: &'e Event) -> (&'a str, Option<Cow<'e, str>>) {
         match event {
             Event::Log(log) => {
-                let value = log.get(&self.value_path.log.path).and_then(|v| v.as_str());
+                let value = log
+                    .get(&self.value_path.log.path)
+                    .and_then(vrl::value::Value::as_str);
                 (self.value_path.log.name.as_str(), value)
             }
             Event::Metric(metric) => {
@@ -1108,7 +1131,7 @@ impl<'a> EventValidator<'a> {
             Event::Trace(trace) => {
                 let value = trace
                     .get(&self.value_path.trace.path)
-                    .and_then(|v| v.as_str());
+                    .and_then(vrl::value::Value::as_str);
                 (self.value_path.trace.name.as_str(), value)
             }
         }
@@ -1152,6 +1175,9 @@ impl Auth {
     ///   accepted without per-event filtering (legacy / migration mode).
     /// * `Ok(Some(ctx))` — token is valid. Use [`AuthContext::is_authorized`] for per-event
     ///   membership checks against the extracted allowed-values list.
+    ///
+    /// # Errors
+    ///
     /// * `Err(AuthError::InvalidToken)` — `authorization` was absent but required, the token
     ///   is malformed/expired/bad-signature, wrong issuer/audience, unsupported algorithm,
     ///   or the membership claim is missing.
@@ -1161,7 +1187,7 @@ impl Auth {
     ) -> Result<Option<AuthContext>, AuthError> {
         // Attached to every rejection (name always, value when the token parses).
         let membership = self.0.membership_claim.as_ref();
-        let claim_field = membership.map(|c| c.claim_name());
+        let claim_field = membership.map(MembershipClaim::claim_name);
 
         let Some(auth_value) = authorization else {
             if self.0.require_token {
@@ -1360,7 +1386,7 @@ fn strip_bearer_prefix(value: &str) -> Option<&str> {
     Some(token)
 }
 
-#[cfg(all(test, feature = "sources-vector"))]
+#[cfg(test)]
 mod tests {
     use std::collections::{BTreeSet, HashMap};
     use std::io::Write;
@@ -1371,7 +1397,8 @@ mod tests {
 
     use super::*;
     use crate::test_util::jwt_auth::{
-        bearer, build_auth, make_token, now_secs, TEST_CERT, TEST_PRIVATE_KEY, TEST_PUBLIC_KEY,
+        bearer, build_auth, make_token, now_secs, test_app_info, TEST_CERT, TEST_PRIVATE_KEY,
+        TEST_PUBLIC_KEY,
     };
 
     // Construct a baseline `AuthConfig` from the given authority, using the
@@ -1405,7 +1432,10 @@ mod tests {
 
     #[tokio::test]
     async fn build_from_inline_pem_succeeds() {
-        assert!(cfg_with(inline_public_key()).build().await.is_ok());
+        assert!(cfg_with(inline_public_key())
+            .build(&test_app_info())
+            .await
+            .is_ok());
     }
 
     #[tokio::test]
@@ -1416,7 +1446,7 @@ mod tests {
         let cfg = cfg_with(Authority::PublicKey(AuthorityData::File {
             path: f.path().to_str().unwrap().into(),
         }));
-        assert!(cfg.build().await.is_ok());
+        assert!(cfg.build(&test_app_info()).await.is_ok());
     }
 
     #[tokio::test]
@@ -1424,7 +1454,7 @@ mod tests {
         let cfg = cfg_with(Authority::PublicKey(AuthorityData::Inline {
             value: "this is not a PEM".to_string(),
         }));
-        assert!(cfg.build().await.is_err());
+        assert!(cfg.build(&test_app_info()).await.is_err());
     }
 
     #[tokio::test]
@@ -1432,7 +1462,7 @@ mod tests {
         let cfg = cfg_with(Authority::PublicKey(AuthorityData::File {
             path: "/nonexistent/path/key.pem".to_string(),
         }));
-        assert!(cfg.build().await.is_err());
+        assert!(cfg.build(&test_app_info()).await.is_err());
     }
 
     #[tokio::test]
@@ -1440,13 +1470,13 @@ mod tests {
         let cfg = cfg_with(Authority::TlsCert(AuthorityData::File {
             path: "/nonexistent/path/auth.crt".to_string(),
         }));
-        assert!(cfg.build().await.is_err());
+        assert!(cfg.build(&test_app_info()).await.is_err());
     }
 
     #[tokio::test]
     async fn build_from_inline_tls_cert_succeeds() {
         let auth = cfg_with(inline_tls_cert())
-            .build()
+            .build(&test_app_info())
             .await
             .expect("AuthConfig::build should accept an X.509 certificate PEM via tls_cert");
 
@@ -1465,7 +1495,7 @@ mod tests {
         let cfg = cfg_with(Authority::TlsCert(AuthorityData::File {
             path: f.path().to_str().unwrap().into(),
         }));
-        assert!(cfg.build().await.is_ok());
+        assert!(cfg.build(&test_app_info()).await.is_ok());
     }
 
     #[tokio::test]
@@ -1474,7 +1504,7 @@ mod tests {
             value: "-----BEGIN CERTIFICATE-----\nnot-base64\n-----END CERTIFICATE-----\n"
                 .to_string(),
         }));
-        assert!(cfg.build().await.is_err());
+        assert!(cfg.build(&test_app_info()).await.is_err());
     }
 
     #[tokio::test]
@@ -1484,7 +1514,7 @@ mod tests {
         let cfg = cfg_with(Authority::TlsCert(AuthorityData::Inline {
             value: TEST_PUBLIC_KEY.to_string(),
         }));
-        assert!(cfg.build().await.is_err());
+        assert!(cfg.build(&test_app_info()).await.is_err());
     }
 
     // No symmetric `cert PEM in pub_key field` negative test: jsonwebtoken's
@@ -1660,7 +1690,7 @@ mod tests {
             claim: "email".to_string(),
             pattern: r"^site_([0-9]+)@observo\.ai$".to_string(),
         });
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
 
         let mut extra = HashMap::new();
         extra.insert("exp", serde_json::json!(now_secs() - 3600)); // expired
@@ -1868,7 +1898,7 @@ mod tests {
     async fn custom_membership_claim_is_checked() {
         let mut cfg = cfg_with(inline_public_key());
         cfg.membership_claim = Some(MembershipClaimConfig::Identity("allowed_tenants".to_string()));
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
 
         let mut extra = HashMap::new();
         extra.insert("allowed_tenants", serde_json::json!(["tenant-abc"]));
@@ -1886,7 +1916,7 @@ mod tests {
             claim: "roles".to_string(),
             pattern: "[unclosed".to_string(),
         });
-        let err = cfg.build().await.unwrap_err().to_string();
+        let err = cfg.build(&test_app_info()).await.unwrap_err().to_string();
         assert!(
             err.contains("auth.membership_claim pattern"),
             "expected pattern compilation error, got: {err}",
@@ -1902,7 +1932,7 @@ mod tests {
             claim: "email".to_string(),
             pattern: r"^tenant_([0-9]+)@example\.com$".to_string(),
         });
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
 
         let mut extra = HashMap::new();
         extra.insert("email", serde_json::json!("tenant_42@example.com"));
@@ -1922,7 +1952,7 @@ mod tests {
             claim: "email".to_string(),
             pattern: r"^(tenant)_([0-9]+)@example\.com$".to_string(),
         });
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
 
         let mut extra = HashMap::new();
         extra.insert("email", serde_json::json!("tenant_42@example.com"));
@@ -1942,7 +1972,7 @@ mod tests {
             claim: "email".to_string(),
             pattern: r"^tenant_([0-9]+)@example\.com$".to_string(),
         });
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
 
         let mut extra = HashMap::new();
         extra.insert("email", serde_json::json!("admin@example.com"));
@@ -1960,7 +1990,7 @@ mod tests {
     async fn empty_algorithms_list_fails_build() {
         let mut cfg = cfg_with(inline_public_key());
         cfg.algorithms = Some(vec![]);
-        assert!(cfg.build().await.is_err());
+        assert!(cfg.build(&test_app_info()).await.is_err());
     }
 
     #[tokio::test]
@@ -1976,7 +2006,7 @@ mod tests {
             metric_tag: None,
             trace: None,
         });
-        let err = cfg.build().await.unwrap_err().to_string();
+        let err = cfg.build(&test_app_info()).await.unwrap_err().to_string();
         assert!(
             err.contains("Failed to parse auth value_path"),
             "expected value_path parse error, got: {err}",
@@ -2000,7 +2030,7 @@ mod tests {
         // Allowlist only RS512; sign the token with RS256 → must be rejected.
         let mut cfg = cfg_with(inline_public_key());
         cfg.algorithms = Some(vec![AuthAlgorithm::Rs512]);
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
         let token = make_token(HashMap::new()); // signed with RS256 by helper
         let result = auth.authenticate(Some(&bearer(&token))).await;
         assert!(matches!(result, Err(AuthError::InvalidToken(_))));
@@ -2010,7 +2040,7 @@ mod tests {
     async fn token_with_algorithm_in_allowlist_is_accepted() {
         let mut cfg = cfg_with(inline_public_key());
         cfg.algorithms = Some(vec![AuthAlgorithm::Rs256, AuthAlgorithm::Rs512]);
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
         let token = make_token(HashMap::new()); // signed with RS256
         assert!(auth.authenticate(Some(&bearer(&token))).await.is_ok());
     }
@@ -2020,7 +2050,7 @@ mod tests {
     async fn build_auth_with_require_token(require: bool) -> Auth {
         let mut cfg = cfg_with(inline_public_key());
         cfg.require_token = require;
-        cfg.build().await.unwrap()
+        cfg.build(&test_app_info()).await.unwrap()
     }
 
     #[tokio::test]
@@ -2086,7 +2116,7 @@ mod tests {
         let mut cfg = cfg_with(inline_public_key());
         cfg.membership_claim = None;
         cfg.require_token = true;
-        cfg.build().await.unwrap()
+        cfg.build(&test_app_info()).await.unwrap()
     }
 
     #[tokio::test]
@@ -2150,7 +2180,7 @@ mod tests {
             metric_tag: None,
             trace: None,
         });
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
         assert!(auth.value_path().is_none());
     }
 
@@ -2817,7 +2847,7 @@ pub_key.value = "pem"
             .await;
 
         let cfg = jwks_cfg(format!("{}/jwks", server.uri()));
-        assert!(cfg.build().await.is_ok());
+        assert!(cfg.build(&test_app_info()).await.is_ok());
     }
 
     #[tokio::test]
@@ -2825,7 +2855,7 @@ pub_key.value = "pem"
         // Port 1 is reserved and refuses connections — guaranteed failure
         // without depending on a mock server lifecycle.
         let cfg = jwks_cfg("http://127.0.0.1:1/jwks".to_string());
-        let err = cfg.build().await.unwrap_err().to_string();
+        let err = cfg.build(&test_app_info()).await.unwrap_err().to_string();
         assert!(
             err.contains("initial fetch") && err.contains("failed"),
             "got: {err}",
@@ -2845,7 +2875,7 @@ pub_key.value = "pem"
             .await;
 
         let cfg = jwks_cfg(format!("{}/jwks", server.uri()));
-        let err = cfg.build().await.unwrap_err().to_string();
+        let err = cfg.build(&test_app_info()).await.unwrap_err().to_string();
         assert!(err.contains("no usable signing keys"), "got: {err}");
     }
 
@@ -2861,7 +2891,10 @@ pub_key.value = "pem"
             .mount(&server)
             .await;
 
-        let auth = jwks_cfg(format!("{}/jwks", server.uri())).build().await.unwrap();
+        let auth = jwks_cfg(format!("{}/jwks", server.uri()))
+            .build(&test_app_info())
+            .await
+            .unwrap();
         let token = make_token_with_kid(TEST_KID);
         let ctx = auth.authenticate(Some(&bearer(&token))).await.unwrap().unwrap();
         assert!(ctx.is_authorized("site-123"));
@@ -2890,7 +2923,10 @@ pub_key.value = "pem"
             .mount(&server)
             .await;
 
-        let auth = jwks_cfg(format!("{}/jwks", server.uri())).build().await.unwrap();
+        let auth = jwks_cfg(format!("{}/jwks", server.uri()))
+            .build(&test_app_info())
+            .await
+            .unwrap();
         let token = make_token_with_kid(TEST_KID);
         // First authenticate: initial cache has stale-kid only; unknown-kid
         // miss triggers reactive refresh which fetches the corrected JWKS.
@@ -2918,7 +2954,10 @@ pub_key.value = "pem"
             .mount(&server)
             .await;
 
-        let auth = jwks_cfg(format!("{}/jwks", server.uri())).build().await.unwrap();
+        let auth = jwks_cfg(format!("{}/jwks", server.uri()))
+            .build(&test_app_info())
+            .await
+            .unwrap();
         let token = make_token_with_kid("never-published-kid");
         let result = auth.authenticate(Some(&bearer(&token))).await;
         assert!(matches!(result, Err(AuthError::InvalidToken(_))));
@@ -2948,7 +2987,7 @@ pub_key.value = "pem"
         if let Authority::Jwks(ref mut j) = cfg.authority {
             j.min_reactive_refresh_secs = 60;
         }
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
 
         let token = make_token_with_kid("never-published-kid");
 
@@ -2972,6 +3011,36 @@ pub_key.value = "pem"
         );
     }
 
+    /// A cooldown longer than the monotonic clock's range must neither panic at build nor
+    /// block the first reactive refresh.
+    #[tokio::test]
+    async fn jwks_max_cooldown_builds_and_first_reactive_refresh_still_fires() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/jwks"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(make_jwks_json("stale-kid", true)))
+            .mount(&server)
+            .await;
+
+        let mut cfg = jwks_cfg(format!("{}/jwks", server.uri()));
+        if let Authority::Jwks(ref mut j) = cfg.authority {
+            j.min_reactive_refresh_secs = u64::MAX;
+        }
+        let auth = cfg.build(&test_app_info()).await.unwrap();
+        let token = make_token_with_kid("never-published-kid");
+
+        let result = auth.authenticate(Some(&bearer(&token))).await;
+        assert!(matches!(result, Err(AuthError::InvalidToken(_))));
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+
+        let result = auth.authenticate(Some(&bearer(&token))).await;
+        assert!(matches!(result, Err(AuthError::InvalidToken(_))));
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
     #[tokio::test]
     async fn jwks_token_without_kid_is_rejected() {
         use wiremock::matchers::{method, path};
@@ -2984,7 +3053,10 @@ pub_key.value = "pem"
             .mount(&server)
             .await;
 
-        let auth = jwks_cfg(format!("{}/jwks", server.uri())).build().await.unwrap();
+        let auth = jwks_cfg(format!("{}/jwks", server.uri()))
+            .build(&test_app_info())
+            .await
+            .unwrap();
         // Mint a kid-less token directly (helper that adds kid bypassed).
         let token = make_token(HashMap::new());
         let result = auth.authenticate(Some(&bearer(&token))).await;
@@ -3008,7 +3080,10 @@ pub_key.value = "pem"
             .mount(&server)
             .await;
 
-        let auth = jwks_cfg(format!("{}/jwks", server.uri())).build().await.unwrap();
+        let auth = jwks_cfg(format!("{}/jwks", server.uri()))
+            .build(&test_app_info())
+            .await
+            .unwrap();
         // "not.a.jwt" has three segments but the header part ("not") is not
         // valid base64url JSON — `decode_header` will fail before any key lookup.
         let result = auth.authenticate(Some("Bearer not.a.jwt")).await;
@@ -3032,7 +3107,7 @@ pub_key.value = "pem"
             .await;
 
         let cfg = jwks_cfg(format!("{}/jwks", server.uri()));
-        let err = cfg.build().await.unwrap_err().to_string();
+        let err = cfg.build(&test_app_info()).await.unwrap_err().to_string();
         assert!(err.contains("no usable signing keys"), "got: {err}");
     }
 
@@ -3067,7 +3142,10 @@ pub_key.value = "pem"
             .await;
 
         // Build must succeed despite the kid-less entry.
-        let auth = jwks_cfg(format!("{}/jwks", server.uri())).build().await.unwrap();
+        let auth = jwks_cfg(format!("{}/jwks", server.uri()))
+            .build(&test_app_info())
+            .await
+            .unwrap();
 
         // Token signed with the keyed entry must authenticate.
         let token = make_token_with_kid(TEST_KID);
@@ -3092,7 +3170,10 @@ pub_key.value = "pem"
             .mount(&server)
             .await;
 
-        let auth = jwks_cfg(format!("{}/jwks", server.uri())).build().await.unwrap();
+        let auth = jwks_cfg(format!("{}/jwks", server.uri()))
+            .build(&test_app_info())
+            .await
+            .unwrap();
         let token = make_ec_token_with_kid(TEST_KID, &ec_enc_key);
         let ctx = auth.authenticate(Some(&bearer(&token))).await.unwrap().unwrap();
         assert!(ctx.is_authorized("site-123"));
@@ -3104,7 +3185,7 @@ pub_key.value = "pem"
     async fn jwks_algorithms_field_is_config_error() {
         let mut cfg = jwks_cfg("http://unused/jwks".to_string());
         cfg.algorithms = Some(vec![AuthAlgorithm::Rs256]);
-        let err = cfg.build().await.unwrap_err().to_string();
+        let err = cfg.build(&test_app_info()).await.unwrap_err().to_string();
         assert!(err.contains("not applicable with"), "got: {err}");
     }
 
@@ -3129,7 +3210,10 @@ pub_key.value = "pem"
             .mount(&server)
             .await;
 
-        let auth = jwks_cfg(format!("{}/jwks", server.uri())).build().await.unwrap();
+        let auth = jwks_cfg(format!("{}/jwks", server.uri()))
+            .build(&test_app_info())
+            .await
+            .unwrap();
 
         // RSA-signed token (kid = TEST_KID).
         let rsa_token = make_token_with_kid(TEST_KID);
@@ -3162,7 +3246,10 @@ pub_key.value = "pem"
             .mount(&server)
             .await;
 
-        let auth = jwks_cfg(format!("{}/jwks", server.uri())).build().await.unwrap();
+        let auth = jwks_cfg(format!("{}/jwks", server.uri()))
+            .build(&test_app_info())
+            .await
+            .unwrap();
         let token = make_token_with_kid(TEST_KID);
         let ctx = auth.authenticate(Some(&bearer(&token))).await.unwrap().unwrap();
         assert!(ctx.is_authorized("site-123"));
@@ -3197,7 +3284,10 @@ pub_key.value = "pem"
             .mount(&server)
             .await;
 
-        let auth = jwks_cfg(format!("{}/jwks", server.uri())).build().await.unwrap();
+        let auth = jwks_cfg(format!("{}/jwks", server.uri()))
+            .build(&test_app_info())
+            .await
+            .unwrap();
         let token = make_token_with_kid(TEST_KID);
         // Token signed with the sig key must validate.
         let ctx = auth.authenticate(Some(&bearer(&token))).await.unwrap().unwrap();
@@ -3243,7 +3333,7 @@ pub_key.value = "pem"
             j.refresh_interval_secs = 1;
             j.min_reactive_refresh_secs = 0; // reactive refresh allowed immediately
         }
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
 
         // old-kid is in the initial cache — tokens signed by it must work.
         let old_token = make_token_with_kid("old-kid");
@@ -3307,7 +3397,7 @@ pub_key.value = "pem"
         if let Authority::Jwks(ref mut j) = cfg.authority {
             j.min_reactive_refresh_secs = 1;
         }
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
 
         // Sleep past the cooldown window so it is open when the 20 requests race.
         tokio::time::sleep(Duration::from_millis(1100)).await;
@@ -3374,7 +3464,7 @@ pub_key.value = "pem"
             j.refresh_interval_secs = 1;
             j.min_reactive_refresh_secs = 0;
         }
-        let auth = cfg.build().await.unwrap();
+        let auth = cfg.build(&test_app_info()).await.unwrap();
 
         // Token for kid_a (in the initial cache).
         let token_a = make_token_with_kid(kid_a);

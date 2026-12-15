@@ -1,0 +1,419 @@
+{
+  "$schema": "https://json-schema.org/draft/2019-09/schema",
+  "properties": {
+    "acknowledgements": {
+      "default": {
+        "enabled": null
+      },
+      "deprecated": true,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object",
+      "unevaluatedProperties": false
+    },
+    "address": {
+      "type": "string"
+    },
+    "auth": {
+      "default": null,
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "allOf": [
+            {
+              "properties": {
+                "algorithms": {
+                  "default": null,
+                  "items": {
+                    "oneOf": [
+                      {
+                        "const": "RS256"
+                      },
+                      {
+                        "const": "RS384"
+                      },
+                      {
+                        "const": "RS512"
+                      },
+                      {
+                        "const": "PS256"
+                      },
+                      {
+                        "const": "PS384"
+                      },
+                      {
+                        "const": "PS512"
+                      },
+                      {
+                        "const": "ES256"
+                      },
+                      {
+                        "const": "ES384"
+                      }
+                    ],
+                    "unevaluatedProperties": false
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "audience": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "issuer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "membership_claim": {
+                  "default": null,
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "claim": {
+                              "type": "string"
+                            },
+                            "pattern": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "claim",
+                            "pattern"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                },
+                "require_token": {
+                  "default": true,
+                  "type": "boolean"
+                },
+                "value_path": {
+                  "default": null,
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "properties": {
+                        "default": {
+                          "type": "string"
+                        },
+                        "log": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "metric_tag": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "trace": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "default"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                }
+              },
+              "type": "object"
+            },
+            {
+              "oneOf": [
+                {
+                  "properties": {
+                    "pub_key": {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "type": {
+                              "const": "inline"
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "file"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "type"
+                          ],
+                          "type": "object"
+                        }
+                      ],
+                      "unevaluatedProperties": false
+                    }
+                  },
+                  "required": [
+                    "pub_key"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "tls_cert": {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "type": {
+                              "const": "inline"
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "file"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "type"
+                          ],
+                          "type": "object"
+                        }
+                      ],
+                      "unevaluatedProperties": false
+                    }
+                  },
+                  "required": [
+                    "tls_cert"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "jwks": {
+                      "properties": {
+                        "fetch_timeout_secs": {
+                          "default": 60,
+                          "maximum": 9007199254740991.0,
+                          "minimum": 0.0,
+                          "type": "integer"
+                        },
+                        "jwks_url": {
+                          "type": "string"
+                        },
+                        "min_reactive_refresh_secs": {
+                          "default": 900,
+                          "maximum": 9007199254740991.0,
+                          "minimum": 0.0,
+                          "type": "integer"
+                        },
+                        "refresh_interval_secs": {
+                          "default": 86400,
+                          "maximum": 9007199254740991.0,
+                          "minimum": 0.0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "jwks_url"
+                      ],
+                      "type": "object",
+                      "unevaluatedProperties": false
+                    }
+                  },
+                  "required": [
+                    "jwks"
+                  ],
+                  "type": "object"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "log_namespace": {
+      "default": null,
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "tls": {
+      "default": null,
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "allOf": [
+            {
+              "properties": {
+                "enabled": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            {
+              "properties": {
+                "alpn_protocols": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "ca_file": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                      "type": "string"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                },
+                "crt_file": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                      "type": "string"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                },
+                "key_file": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "pattern": "(\\/.*|[a-zA-Z]:\\\\(?:([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\|..\\\\)*([^<>:\"\\/\\\\|?*]*[^<>:\"\\/\\\\|?*.]\\\\?|..\\\\))?)",
+                      "type": "string"
+                    }
+                  ],
+                  "unevaluatedProperties": false
+                },
+                "key_pass": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "server_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "verify_certificate": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "verify_hostname": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "version": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "oneOf": [
+            {
+              "const": "2"
+            }
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  },
+  "required": [
+    "address"
+  ],
+  "type": "object",
+  "unevaluatedProperties": false
+}
