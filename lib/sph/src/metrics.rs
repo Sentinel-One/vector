@@ -67,6 +67,24 @@ impl ProtocolError {
     }
 }
 
+/// Why a stream was refused before it reached a source.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum AuthFailure {
+    MissingToken,
+    UnknownToken,
+}
+
+impl AuthFailure {
+    const ALL: [Self; 2] = [Self::MissingToken, Self::UnknownToken];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::MissingToken => "missing_token",
+            Self::UnknownToken => "unknown_token",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Metrics {
     pub(crate) events_in_flight: Gauge,
@@ -78,6 +96,7 @@ pub(crate) struct Metrics {
     reply_write_duration_ns: Histogram,
     events_dropped: Arc<[Counter]>,
     protocol_errors: Arc<[Counter]>,
+    auth_failures: Arc<[Counter]>,
 }
 
 impl Metrics {
@@ -98,6 +117,10 @@ impl Metrics {
                 .into_iter()
                 .map(|error| counter!("sph_protocol_errors", "reason" => error.label()))
                 .collect(),
+            auth_failures: AuthFailure::ALL
+                .into_iter()
+                .map(|failure| counter!("sph_auth_failures", "reason" => failure.label()))
+                .collect(),
         }
     }
 
@@ -107,6 +130,10 @@ impl Metrics {
 
     pub(crate) fn protocol_error(&self, error: ProtocolError) {
         self.protocol_errors[error as usize].increment(1);
+    }
+
+    pub(crate) fn auth_failed(&self, failure: AuthFailure) {
+        self.auth_failures[failure as usize].increment(1);
     }
 
     pub(crate) fn batch_duration(&self, elapsed: Duration) {

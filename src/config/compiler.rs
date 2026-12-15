@@ -36,6 +36,11 @@ pub fn compile(mut builder: ConfigBuilder) -> Result<(Config, Vec<String>), Vec<
         errors.extend(output_errors);
     }
 
+    #[cfg(feature = "sph")]
+    if let Err(sph_errors) = validation::check_sph_buffers(&builder) {
+        errors.extend(sph_errors);
+    }
+
     let ConfigBuilder {
         global,
         #[cfg(feature = "api")]

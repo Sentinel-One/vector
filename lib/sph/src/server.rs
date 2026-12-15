@@ -12,28 +12,32 @@ use std::{
 };
 
 use futures::{
-    future::BoxFuture, stream::FuturesUnordered, FutureExt, Stream, StreamExt, TryStreamExt,
+    future::{BoxFuture, OptionFuture},
+    stream::FuturesUnordered,
+    FutureExt, Stream, StreamExt, TryFutureExt, TryStreamExt,
 };
+use metrics::Counter;
+use prost::Message as _;
 use snafu::{ResultExt, Snafu};
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
 };
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
-use tonic::{transport::Server, Request, Response, Status, Streaming};
-use tracing::{info, warn};
+use tonic::{transport::Server, Code, Request, Response, Status, Streaming};
+use tracing::{debug, info, warn};
 use vector_common::finalization::{
     BatchNotifier, BatchStatus, BatchStatusReceiver, EventStatus, Finalizable,
 };
 use vector_core::{
     config::SphConfig,
-    event::{Event, EventArray, EventContainer},
+    event::{Event, EventContainer},
     tls::{MaybeTlsConnectInfo, MaybeTlsSettings, TlsError},
 };
 
 use crate::{
     convert,
-    metrics::{DropReason, Metrics, ProtocolError},
+    metrics::{AuthFailure, DropReason, Metrics, ProtocolError},
     proto::{
         close,
         data::Payload,
@@ -41,7 +45,7 @@ use crate::{
         sph_server::{Sph, SphServer as SphService},
         Close, Data, Message,
     },
-    registry::{Registry, SourceSlot, SphHandle},
+    registry::{Registry, Returned, SourceSlot, SphHandle},
 };
 
 #[derive(Debug, Snafu)]
@@ -157,11 +161,14 @@ impl Sph for Service {
         &self,
         request: Request<Streaming<Message>>,
     ) -> Result<Response<Self::ProcessStream>, Status> {
-        let source = self.registry.authenticate(request.metadata())?;
         let peer = request
             .extensions()
             .get::<MaybeTlsConnectInfo>()
             .map(|info| info.remote_addr);
+        let source = self
+            .registry
+            .authenticate(request.metadata())
+            .inspect_err(|status| self.rejected(status, peer))?;
         let (replies, messages) = mpsc::channel(self.reply_capacity);
         let conn = Arc::new(Conn {
             replies,
@@ -183,9 +190,30 @@ impl Sph for Service {
             metrics: self.metrics.clone(),
             batches: HashMap::new(),
             closing: FuturesUnordered::new(),
+            forwarding: None,
         };
         tokio::spawn(connection.run(request.into_inner()));
         Ok(Response::new(stream))
+    }
+}
+
+impl Service {
+    /// `UNAVAILABLE` is not counted: the token may be valid while its source starts or reloads.
+    fn rejected(&self, status: &Status, peer: Option<SocketAddr>) {
+        let failure = match status.code() {
+            Code::Unauthenticated => Some(AuthFailure::MissingToken),
+            Code::NotFound => Some(AuthFailure::UnknownToken),
+            _ => None,
+        };
+        if let Some(failure) = failure {
+            self.metrics.auth_failed(failure);
+            debug!(
+                message = "Rejected sph stream.",
+                reason = failure.label(),
+                peer = ?peer,
+                internal_log_rate_limit = true,
+            );
+        }
     }
 }
 
@@ -339,6 +367,9 @@ struct Connection {
     metrics: Metrics,
     batches: HashMap<String, Batch>,
     closing: FuturesUnordered<BoxFuture<'static, (String, BatchStatus)>>,
+    /// Events of the last `Data` still going into a full source queue. The next message is read
+    /// only after they are in, but the stream ending or the peer leaving is seen meanwhile.
+    forwarding: Option<BoxFuture<'static, Result<(), ()>>>,
 }
 
 impl Connection {
@@ -356,9 +387,19 @@ impl Connection {
                     Some((batch_id, status)) = self.closing.next(), if !self.closing.is_empty() => {
                         self.finish(batch_id, status).await
                     }
-                    message = inbound.next(), if inbound_open => match message {
+                    Some(forwarded) = OptionFuture::from(self.forwarding.as_mut()), if self.forwarding.is_some() => {
+                        self.forwarding = None;
+                        match forwarded {
+                            Ok(()) => Step::Continue,
+                            Err(()) => Step::End(End::Fail(Status::unavailable(
+                                "the source stopped while the stream was open",
+                            ))),
+                        }
+                    }
+                    message = inbound.next(), if inbound_open && self.forwarding.is_none() => match message {
                         Some(Ok(message)) => self.handle(message).await,
-                        Some(Err(_)) => Step::End(End::Gone),
+                        // A message tonic cannot decode, such as one over its size limit.
+                        Some(Err(status)) => Step::End(End::Fail(status)),
                         None => {
                             inbound_open = false;
                             self.close_open_batches();
@@ -389,7 +430,7 @@ impl Connection {
             }
             Some(Msg::Data(Data {
                 payload: Some(payload),
-            })) => self.data(batch_id, payload).await,
+            })) => self.data(batch_id, payload),
             Some(Msg::Close(_)) => self.close(batch_id).await,
         }
     }
@@ -399,29 +440,29 @@ impl Connection {
         Step::End(End::Fail(Status::invalid_argument(error.description())))
     }
 
-    async fn data(&mut self, batch_id: String, payload: Payload) -> Step {
+    fn data(&mut self, batch_id: String, payload: Payload) -> Step {
         let events = convert::into_events(payload, self.source.log_namespace);
         match self.batch_for(batch_id) {
             None => self.protocol_error(ProtocolError::DataAfterClose),
             Some((batch, notifier)) => {
                 batch.events += events.len();
                 self.metrics.events_in_flight.increment(events.len() as f64);
-                let source = &self.source.events;
-                let forwarded = futures::stream::iter(events)
-                    .map(Ok)
-                    .try_for_each(|event| async {
-                        source
-                            .send(event.with_batch_notifier(&notifier))
+                let source = Arc::clone(&self.source);
+                self.forwarding = Some(
+                    async move {
+                        futures::stream::iter(events)
+                            .map(Ok)
+                            .try_for_each(|event| {
+                                source
+                                    .events
+                                    .send(event.with_batch_notifier(&notifier))
+                                    .map_err(|_| ())
+                            })
                             .await
-                            .map_err(|_| ())
-                    })
-                    .await;
-                match forwarded {
-                    Ok(()) => Step::Continue,
-                    Err(()) => Step::End(End::Fail(Status::unavailable(
-                        "the source stopped while the stream was open",
-                    ))),
-                }
+                    }
+                    .boxed(),
+                );
+                Step::Continue
             }
         }
     }
@@ -547,24 +588,24 @@ impl Connection {
     }
 }
 
-type Returned = tokio::sync::Mutex<mpsc::Receiver<EventArray>>;
+type ReturnQueue = tokio::sync::Mutex<mpsc::Receiver<Returned>>;
 
-async fn route(returned: Arc<Returned>, metrics: Metrics) {
-    while let Some(array) = next_returned(&returned).await {
+async fn route(returned: Arc<ReturnQueue>, metrics: Metrics) {
+    while let Some((array, bytes_sent)) = next_returned(&returned).await {
         for event in array.into_events() {
-            route_event(event, &metrics).await;
+            route_event(event, &metrics, &bytes_sent).await;
         }
     }
 }
 
 /// Do not inline into `route`'s `while let`: the guard would live through the loop body and
 /// serialize the routers.
-async fn next_returned(returned: &Returned) -> Option<EventArray> {
+async fn next_returned(returned: &ReturnQueue) -> Option<Returned> {
     returned.lock().await.recv().await
 }
 
 /// Merged events can belong to several batches; the first one whose stream is still alive gets it.
-async fn route_event(mut event: Event, metrics: &Metrics) {
+async fn route_event(mut event: Event, metrics: &Metrics, bytes_sent: &Counter) {
     let finalizers = event.take_finalizers();
     let tags: Vec<&BatchTag> = finalizers
         .batch_tags()
@@ -589,11 +630,13 @@ async fn route_event(mut event: Event, metrics: &Metrics) {
                 EventStatus::Rejected
             }
             Some(data) => {
+                let size = data.encoded_len();
                 let reply = Message {
                     batch_id: batch.batch_id.clone(),
                     msg: Some(Msg::Data(data)),
                 };
                 if batch.conn.reply(reply).await {
+                    bytes_sent.increment(size as u64);
                     if !batch.replied.swap(true, Ordering::Relaxed) {
                         metrics.time_to_first_event(batch.started.elapsed());
                     }

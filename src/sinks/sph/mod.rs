@@ -1,6 +1,6 @@
+use ::sph::ReturnSender;
 use async_trait::async_trait;
 use futures::{future, stream::BoxStream, FutureExt, StreamExt};
-use tokio::sync::mpsc;
 use vector_lib::{
     configurable::configurable_component,
     event::{EventArray, EventContainer},
@@ -35,7 +35,7 @@ impl SinkConfig for SphSinkConfig {
     async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
         let handle = crate::sph::handle(&cx.extra_context, &cx.globals)?;
         let sink = SphSink {
-            returns: handle.register_sink(),
+            returns: handle.register_sink(cx.bytes_sent.clone()),
         };
         Ok((VectorSink::Stream(Box::new(sink)), future::ok(()).boxed()))
     }
@@ -52,7 +52,7 @@ impl SinkConfig for SphSinkConfig {
 }
 
 struct SphSink {
-    returns: mpsc::Sender<EventArray>,
+    returns: ReturnSender,
 }
 
 #[async_trait]
@@ -81,5 +81,21 @@ mod tests {
     #[test]
     fn generate_config() {
         crate::test_util::test_generate_config::<SphSinkConfig>();
+    }
+
+    #[tokio::test]
+    async fn sent_bytes_series_exists_at_zero_after_build() {
+        crate::test_util::components::init_test();
+        let cx = SinkContext {
+            globals: vector_lib::config::GlobalOptions {
+                sph: Some(toml::from_str("address = \"127.0.0.1:0\"").unwrap()),
+                ..Default::default()
+            },
+            ..SinkContext::default()
+        };
+
+        let (_sink, _healthcheck) = SphSinkConfig::default().build(cx).await.unwrap();
+
+        assert_eq!(crate::test_util::components::sent_bytes_total(), Some(0.0));
     }
 }

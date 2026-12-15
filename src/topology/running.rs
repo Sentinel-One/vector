@@ -21,9 +21,9 @@ use crate::{
     shutdown::SourceShutdownCoordinator,
     signal::ShutdownError,
     spawn_named,
+    sph::{SphServer, TopologyChange},
 };
 use futures::{future, Future, FutureExt};
-use sph::{SphServer, TopologyChange};
 use tokio::{
     sync::{mpsc, watch},
     time::{interval, sleep_until, Duration, Instant},

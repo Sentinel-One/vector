@@ -850,3 +850,245 @@ inputs = ["in"]
     assert!(histogram_samples("sph_reply_write_duration_ns") >= before + 2);
     topology.stop().await;
 }
+
+fn tagged_counter(name: &str, tag: &str, value: &str) -> f64 {
+    Controller::get()
+        .unwrap()
+        .capture_metrics()
+        .into_iter()
+        .filter(|metric| metric.name() == name)
+        .filter(|metric| metric.tags().and_then(|tags| tags.get(tag)) == Some(value))
+        .map(|metric| match metric.value() {
+            MetricValue::Counter { value } => *value,
+            _ => 0.0,
+        })
+        .sum()
+}
+
+/// Sends `messages`, half-closes, and returns the raw replies once the server ends the stream.
+async fn process_raw(address: SocketAddr, messages: Vec<Message>) -> Vec<Message> {
+    let exchange = async {
+        let mut client = SphClient::connect(format!("http://{address}"))
+            .await
+            .unwrap();
+        let mut request = Request::new(stream::iter(messages));
+        request
+            .metadata_mut()
+            .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+        let mut replies = client.process(request).await.unwrap().into_inner();
+        let mut received = Vec::new();
+        while let Some(message) = replies.message().await.unwrap() {
+            received.push(message);
+        }
+        received
+    };
+    tokio::time::timeout(Duration::from_secs(20), exchange)
+        .await
+        .expect("sph exchange timed out")
+}
+
+#[tokio::test]
+async fn sink_counts_the_bytes_of_the_data_it_returns_as_sent_bytes() {
+    use prost::Message as _;
+
+    let (topology, address) = start(&format!(
+        r#"
+[sources.in]
+type = "sph"
+tokens = ["{TOKEN}"]
+
+[sinks.back]
+type = "sph"
+inputs = ["in"]
+"#
+    ))
+    .await;
+    let before = tagged_counter("component_sent_bytes_total", "component_id", "back");
+
+    let replies = process_raw(
+        address,
+        vec![log("b1", "one"), log("b1", "two"), close("b1")],
+    )
+    .await;
+    let returned: usize = replies
+        .into_iter()
+        .filter_map(|reply| match reply.msg {
+            Some(Msg::Data(data)) => Some(data.encoded_len()),
+            _ => None,
+        })
+        .sum();
+
+    assert_ne!(returned, 0);
+    assert_eq!(
+        tagged_counter("component_sent_bytes_total", "component_id", "back") - before,
+        returned as f64
+    );
+    topology.stop().await;
+}
+
+#[tokio::test]
+async fn message_over_the_size_limit_fails_the_stream_with_the_decode_error() {
+    let (topology, address) = start(&format!(
+        r#"
+[sources.in]
+type = "sph"
+tokens = ["{TOKEN}"]
+
+[sinks.out]
+type = "sph"
+inputs = ["in"]
+"#
+    ))
+    .await;
+
+    let error = process(
+        address,
+        Some(TOKEN),
+        vec![log("b1", &"x".repeat(5 << 20)), close("b1")],
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(error.code(), Code::OutOfRange);
+    assert!(error.message().contains("too large"), "{error:?}");
+    topology.stop().await;
+}
+
+/// The slow sink fills every queue up to the sph source, so sph is waiting to hand over an event
+/// when the peer goes away.
+#[cfg(feature = "sinks-blackhole")]
+#[tokio::test]
+async fn peer_leaving_is_noticed_while_the_source_queue_is_full() {
+    let (topology, address) = start(&format!(
+        r#"queue_capacity = 1
+
+[sources.in]
+type = "sph"
+tokens = ["{TOKEN}"]
+
+[sinks.out]
+type = "blackhole"
+inputs = ["in"]
+rate = 1
+"#
+    ))
+    .await;
+    let before = counter("sph_batches_abandoned");
+
+    let mut client = SphClient::connect(format!("http://{address}"))
+        .await
+        .unwrap();
+    let messages: Vec<Message> = (0..5000).map(|n| log("b1", &n.to_string())).collect();
+    let mut request = Request::new(stream::iter(messages));
+    request
+        .metadata_mut()
+        .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+    let replies = client.process(request).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop((replies, client));
+
+    let abandoned = async {
+        while counter("sph_batches_abandoned") <= before {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), abandoned)
+        .await
+        .expect("the departed peer was not noticed");
+    // Not stopped: a graceful stop would drain the queued events at one per second.
+    drop(topology);
+}
+
+#[tokio::test]
+async fn rejected_streams_are_counted_by_reason() {
+    let (topology, address) = start(&format!(
+        r#"
+[sources.in]
+type = "sph"
+tokens = ["{TOKEN}"]
+
+[sinks.out]
+type = "sph"
+inputs = ["in"]
+"#
+    ))
+    .await;
+    let missing_before = tagged_counter("sph_auth_failures", "reason", "missing_token");
+    let unknown_before = tagged_counter("sph_auth_failures", "reason", "unknown_token");
+
+    process(address, None, vec![close("probe")])
+        .await
+        .unwrap_err();
+    process(address, Some("other"), vec![close("probe")])
+        .await
+        .unwrap_err();
+    process(address, Some("other"), vec![close("probe")])
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        tagged_counter("sph_auth_failures", "reason", "missing_token") - missing_before,
+        1.0
+    );
+    assert_eq!(
+        tagged_counter("sph_auth_failures", "reason", "unknown_token") - unknown_before,
+        2.0
+    );
+    topology.stop().await;
+}
+
+fn sph_sink_buffer_errors(buffer: &str) -> Vec<String> {
+    trace_init();
+    config::load_from_str(
+        &format!(
+            r#"
+[sph]
+address = "127.0.0.1:0"
+
+[sources.in]
+type = "sph"
+tokens = ["{TOKEN}"]
+
+[sinks.out]
+type = "sph"
+inputs = ["in"]
+
+[sinks.out.buffer]
+{buffer}
+"#
+        ),
+        Format::Toml,
+    )
+    .err()
+    .unwrap_or_default()
+}
+
+#[test]
+fn sph_sink_with_a_disk_buffer_is_rejected() {
+    assert_eq!(
+        sph_sink_buffer_errors("type = \"disk\"\nmax_size = 268435488"),
+        vec![
+            "Sink \"out\": sph sinks require a single memory buffer with `when_full: block`"
+                .to_owned()
+        ]
+    );
+}
+
+#[test]
+fn sph_sink_with_a_drop_newest_buffer_is_rejected() {
+    assert_eq!(
+        sph_sink_buffer_errors("type = \"memory\"\nwhen_full = \"drop_newest\""),
+        vec![
+            "Sink \"out\": sph sinks require a single memory buffer with `when_full: block`"
+                .to_owned()
+        ]
+    );
+}
+
+#[test]
+fn sph_sink_with_a_blocking_memory_buffer_is_accepted() {
+    assert_eq!(
+        sph_sink_buffer_errors("type = \"memory\"\nmax_events = 10\nwhen_full = \"block\""),
+        Vec::<String>::new()
+    );
+}

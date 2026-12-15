@@ -6,6 +6,7 @@ use std::{
     },
 };
 
+use metrics::Counter;
 use sha2::{Digest, Sha256};
 use snafu::Snafu;
 use tokio::sync::mpsc;
@@ -74,11 +75,14 @@ pub(crate) struct Registry {
     next_registration: AtomicU64,
     topology_changes: AtomicUsize,
     queue_capacity: usize,
-    returns: mpsc::Sender<EventArray>,
+    returns: mpsc::Sender<Returned>,
 }
 
+/// An array handed back by a sink, with the sink's `component_sent_bytes_total` counter.
+pub(crate) type Returned = (EventArray, Counter);
+
 impl Registry {
-    pub(crate) fn new(queue_capacity: usize, returns: mpsc::Sender<EventArray>) -> Self {
+    pub(crate) fn new(queue_capacity: usize, returns: mpsc::Sender<Returned>) -> Self {
         Self {
             sources: Mutex::default(),
             next_registration: AtomicU64::new(0),
@@ -123,6 +127,22 @@ fn bearer_token(header: &str) -> Option<&str> {
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
         .map(|(_, token)| token.trim())
         .filter(|token| !token.is_empty())
+}
+
+/// A sink's way back to sph.
+pub struct ReturnSender {
+    returns: mpsc::Sender<Returned>,
+    bytes_sent: Counter,
+}
+
+impl ReturnSender {
+    /// Gives the array back once sph has stopped.
+    pub async fn send(&self, array: EventArray) -> Result<(), EventArray> {
+        self.returns
+            .send((array, self.bytes_sent.clone()))
+            .await
+            .map_err(|error| error.0 .0)
+    }
 }
 
 /// Handle through which sources and sinks register their interest with the running sph.
@@ -191,8 +211,13 @@ impl SphHandle {
     }
 
     /// Events sent here go back, as `Data`, to the stream of the first live batch they belong to.
-    pub fn register_sink(&self) -> mpsc::Sender<EventArray> {
-        self.0.returns.clone()
+    /// `bytes_sent` is the sink's `component_sent_bytes_total`: sph sends the bytes, so it counts
+    /// them for the sink once a reply is queued to the peer.
+    pub fn register_sink(&self, bytes_sent: Counter) -> ReturnSender {
+        ReturnSender {
+            returns: self.0.returns.clone(),
+            bytes_sent,
+        }
     }
 
     /// Unknown tokens get `UNAVAILABLE` instead of `NOT_FOUND` until the guard drops. Hold it

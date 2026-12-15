@@ -13,5 +13,7 @@ mod registry;
 mod server;
 
 pub use opentelemetry_proto;
-pub use registry::{RegistrationError, SourceClaim, SourceInterest, SphHandle, TopologyChange};
+pub use registry::{
+    RegistrationError, ReturnSender, SourceClaim, SourceInterest, SphHandle, TopologyChange,
+};
 pub use server::{SphServer, StartError};
