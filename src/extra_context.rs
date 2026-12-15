@@ -9,14 +9,22 @@ use std::{
 /// Structure containing any extra data.
 /// The data is held in an [`Arc`] so is cheap to clone.
 #[derive(Clone, Default)]
-pub struct ExtraContext(Arc<HashMap<TypeId, ContextItem>>);
+pub struct ExtraContext(Arc<HashMap<TypeId, SharedItem>>);
 
 type ContextItem = Box<dyn Any + Send + Sync>;
+type SharedItem = Arc<dyn Any + Send + Sync>;
 
 impl ExtraContext {
     /// Create a new `ExtraContext` that contains the single passed in value.
     pub fn single_value<T: Any + Send + Sync>(value: T) -> Self {
         [Box::new(value) as _].into_iter().collect()
+    }
+
+    /// A copy of this context that also holds `value`, replacing any value of the same type.
+    pub fn with<T: Any + Send + Sync>(&self, value: T) -> Self {
+        let mut items = (*self.0).clone();
+        items.insert(TypeId::of::<T>(), Arc::new(value));
+        Self(Arc::new(items))
     }
 
     #[cfg(test)]
@@ -25,7 +33,7 @@ impl ExtraContext {
     fn insert<T: Any + Send + Sync>(&mut self, value: T) {
         Arc::get_mut(&mut self.0)
             .expect("only insert into extra context when there is a single reference to it")
-            .insert(value.type_id(), Box::new(value));
+            .insert(value.type_id(), Arc::new(value));
     }
 
     /// Get an object from the context.
@@ -45,7 +53,7 @@ impl FromIterator<ContextItem> for ExtraContext {
     fn from_iter<T: IntoIterator<Item = ContextItem>>(iter: T) -> Self {
         Self(Arc::new(
             iter.into_iter()
-                .map(|item| ((*item).type_id(), item))
+                .map(|item| ((*item).type_id(), SharedItem::from(item)))
                 .collect(),
         ))
     }

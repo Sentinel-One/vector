@@ -53,6 +53,8 @@ mod end_to_end;
 mod reload;
 #[cfg(all(feature = "sinks-console", feature = "sources-demo_logs"))]
 mod source_finished;
+#[cfg(feature = "sph")]
+mod sph;
 mod transient_state;
 
 fn basic_config() -> Config {

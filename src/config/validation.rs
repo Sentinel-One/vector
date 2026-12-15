@@ -149,6 +149,39 @@ pub fn check_resources(config: &ConfigBuilder) -> Result<(), Vec<String>> {
     }
 }
 
+/// An `sph` sink must hold events until it hands them back. A disk buffer finalizes events when it
+/// writes them and `drop_newest` when it drops them, so the peer's batch would close `DELIVERED`
+/// without its data coming back.
+#[cfg(feature = "sph")]
+pub fn check_sph_buffers(config: &ConfigBuilder) -> Result<(), Vec<String>> {
+    use vector_lib::buffers::{BufferType, WhenFull};
+
+    let errors: Vec<String> = config
+        .sinks
+        .iter()
+        .filter(|(_, sink)| sink.inner.get_component_name() == "sph")
+        .filter(|(_, sink)| {
+            !matches!(
+                sink.buffer.stages(),
+                [BufferType::Memory {
+                    when_full: WhenFull::Block,
+                    ..
+                }]
+            )
+        })
+        .map(|(key, _)| {
+            format!(
+                "Sink \"{key}\": sph sinks require a single memory buffer with `when_full: block`"
+            )
+        })
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 /// To avoid collisions between `output` metric tags, check that a component
 /// does not have a named output with the name [`DEFAULT_OUTPUT`]
 pub fn check_outputs(config: &ConfigBuilder) -> Result<(), Vec<String>> {

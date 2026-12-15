@@ -125,6 +125,7 @@ vrl = []
 test = ["vector-common/test", "proptest"]
 observo = ["dep:chkpts"]
 gcp = ["dep:goauth", "dep:smpl_jwt"]
+sph = []
 
 [[bench]]
 name = "event"

@@ -41,7 +41,7 @@ pub const TEST_PEM_CLIENT_KEY_PATH: &str =
 /// Configures the TLS options for incoming/outgoing connections.
 #[configurable_component]
 #[configurable(metadata(docs::advanced))]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TlsEnableableConfig {
     /// Whether or not to require TLS for incoming or outgoing connections.
     ///

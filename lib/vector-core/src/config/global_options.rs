@@ -7,7 +7,7 @@ use crate::chkpts::StoreConfig as CheckpointConfig;
 use vector_config::configurable_component;
 
 use super::super::default_data_dir;
-use super::Telemetry;
+use super::{SphConfig, Telemetry};
 use super::{proxy::ProxyConfig, AcknowledgementsConfig, LogSchema};
 use crate::serde::bool_or_struct;
 
@@ -114,6 +114,11 @@ pub struct GlobalOptions {
     /// Configuration for the checkpoint store.
     #[serde(skip_serializing_if = "crate::serde::is_default", default)]
     pub checkpoint: CheckpointConfig,
+
+    #[cfg(feature = "sph")]
+    #[configurable(derived)]
+    #[serde(default, skip_serializing_if = "crate::serde::is_default")]
+    pub sph: Option<SphConfig>,
 }
 
 impl GlobalOptions {
@@ -223,6 +228,11 @@ impl GlobalOptions {
 
         // If the user has multiple config files, we must *merge* log schemas
         // until we meet a conflict, then we are allowed to error.
+        #[cfg(feature = "sph")]
+        if conflicts(self.sph.as_ref(), with.sph.as_ref()) {
+            errors.push("conflicting values for 'sph' found".to_owned());
+        }
+
         let mut log_schema = self.log_schema.clone();
         if let Err(merge_errors) = log_schema.merge(&with.log_schema) {
             errors.extend(merge_errors);
@@ -257,10 +267,23 @@ impl GlobalOptions {
                 expire_metrics: self.expire_metrics.or(with.expire_metrics),
                 expire_metrics_secs: self.expire_metrics_secs.or(with.expire_metrics_secs),
                 checkpoint,
+                #[cfg(feature = "sph")]
+                sph: self.sph.clone().or(with.sph),
             })
         } else {
             Err(errors)
         }
+    }
+
+    /// The static protocol head's config; never set without the `sph` feature.
+    #[cfg(feature = "sph")]
+    pub const fn sph(&self) -> Option<&SphConfig> {
+        self.sph.as_ref()
+    }
+
+    #[cfg(not(feature = "sph"))]
+    pub const fn sph(&self) -> Option<&SphConfig> {
+        None
     }
 
     /// Get the configured time zone, using "local" time if none is set.
