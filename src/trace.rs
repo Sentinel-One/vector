@@ -4,7 +4,7 @@ use std::{
     marker::PhantomData,
     str::FromStr,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Mutex, MutexGuard, OnceLock,
     },
 };
@@ -19,8 +19,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use tracing::{Event, Subscriber};
 use tracing_limit::RateLimitedLayer;
 use tracing_subscriber::{
-    filter::LevelFilter,
-    fmt::writer::MakeWriterExt,
+    filter::{dynamic_filter_fn, FilterExt, LevelFilter},
     layer::{Context, SubscriberExt},
     registry::LookupSpan,
     util::SubscriberInitExt,
@@ -53,6 +52,22 @@ static SUBSCRIBERS: Mutex<Option<Vec<oneshot::Sender<Vec<LogEvent>>>>> =
 /// has been initialized.
 static SENDER: OnceLock<Sender<LogEvent>> = OnceLock::new();
 
+/// A per-event on/off switch for use with `.and(..)` on a per-layer filter.
+///
+/// Only events are gated; spans always pass. A span rejected at creation stays invisible to the
+/// layer for good, so gating spans would lose their fields (`component_*`) for any span created
+/// while the switch is off, even after it is turned back on.
+///
+/// The `TRACE` max-level hint is deliberate: a dynamic filter has no hint by default, and combining a
+/// missing hint with the layer's `Targets` would discard the `--log-level` cap and raise the global max
+/// level, so disabled `debug!`/`trace!` callsites would no longer short-circuit on the static level check.
+fn gate<S>(enabled: fn() -> bool) -> impl tracing_subscriber::layer::Filter<S> {
+    dynamic_filter_fn(move |meta: &tracing::Metadata<'_>, _: &Context<'_, S>| {
+        meta.is_span() || enabled()
+    })
+    .with_max_level_hint(LevelFilter::TRACE)
+}
+
 fn metrics_layer_enabled() -> bool {
     !matches!(std::env::var("DISABLE_INTERNAL_METRICS_TRACING_INTEGRATION"), Ok(x) if x == "true")
 }
@@ -67,10 +82,10 @@ static CONSOLE_ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// Returns whether console log output is currently enabled.
 ///
-/// Used as the console writer's per-event predicate (see [`init`]): when it
-/// returns `false`, the writer discards the event.
+/// Used as the console layer's per-event filter (see [`init`]): when it returns
+/// `false` the event is rejected before it is rate-limited or formatted.
 fn console_enabled() -> bool {
-    CONSOLE_ENABLED.load(Ordering::Acquire)
+    CONSOLE_ENABLED.load(Ordering::Relaxed)
 }
 
 /// Re-enables console log output at runtime.
@@ -79,7 +94,7 @@ fn console_enabled() -> bool {
 /// disabled via `--disable-console-logs`, this restores stderr output for the
 /// shutdown phase; when it was already enabled, this is a no-op.
 pub fn enable_console_output() {
-    CONSOLE_ENABLED.store(true, Ordering::Release);
+    CONSOLE_ENABLED.store(true, Ordering::Relaxed);
 }
 
 pub fn init(
@@ -98,7 +113,8 @@ pub fn init(
 
     let broadcast_layer = RateLimitedLayer::new(BroadcastLayer::new())
         .with_default_limit(internal_log_rate_limit)
-        .with_filter(fmt_filter.clone());
+        // Gate first, so with no consumer events reject on atomic loads before any target matching.
+        .with_filter(gate(should_process_tracing_event).and(fmt_filter.clone()));
 
     let subscriber = tracing_subscriber::registry()
         .with(metrics_layer)
@@ -124,38 +140,39 @@ pub fn init(
     // The console formatter is an independent layer from the `BroadcastLayer`
     // that feeds the `internal_logs` source, so toggling it never affects
     // `internal_logs`. Both formats write to stderr (stdout is reserved for
-    // pipeline output such as the `console` sink). The writer is gated on
-    // `console_enabled()`: while console logging is disabled it discards events
-    // (`OptionalWriter::none()`), and the gate is re-enabled at shutdown via
-    // `enable_console_output()` so shutdown-phase logs stay visible.
-    CONSOLE_ENABLED.store(!disable_console, Ordering::Release);
-    let console_writer = std::io::stderr.with_filter(|_meta| console_enabled());
+    // pipeline output such as the `console` sink). The layer's filter is gated on
+    // `console_enabled()`: while console logging is disabled events are rejected
+    // before they are rate-limited or formatted, and the gate is re-enabled at
+    // shutdown via `enable_console_output()` so shutdown-phase logs stay visible.
+    CONSOLE_ENABLED.store(!disable_console, Ordering::Relaxed);
+    // Gate first, so a disabled console rejects on one atomic load before any target matching.
+    let console_filter = gate(console_enabled).and(fmt_filter);
 
     if json {
         let formatter = tracing_subscriber::fmt::layer()
             .json()
             .flatten_event(true)
-            .with_writer(console_writer);
+            .with_writer(std::io::stderr);
 
         #[cfg(test)]
         let formatter = formatter.with_test_writer();
 
         let rate_limited =
             RateLimitedLayer::new(formatter).with_default_limit(internal_log_rate_limit);
-        let subscriber = subscriber.with(rate_limited.with_filter(fmt_filter));
+        let subscriber = subscriber.with(rate_limited.with_filter(console_filter));
 
         _ = subscriber.try_init();
     } else {
         let formatter = tracing_subscriber::fmt::layer()
             .with_ansi(color)
-            .with_writer(console_writer);
+            .with_writer(std::io::stderr);
 
         #[cfg(test)]
         let formatter = formatter.with_test_writer();
 
         let rate_limited =
             RateLimitedLayer::new(formatter).with_default_limit(internal_log_rate_limit);
-        let subscriber = subscriber.with(rate_limited.with_filter(fmt_filter));
+        let subscriber = subscriber.with(rate_limited.with_filter(console_filter));
 
         _ = subscriber.try_init();
     }
@@ -176,9 +193,14 @@ fn get_early_buffer() -> MutexGuard<'static, Option<Vec<LogEvent>>> {
 /// Determines whether tracing events should be processed (e.g. converted to log
 /// events) to avoid unnecessary performance overhead.
 ///
-/// Checks if [`BUFFER`] is set or if a trace sender exists
+/// True while early buffering is active, or while at least one [`TraceSubscription`] is alive
+/// (i.e. an `internal_logs` source exists). Used as the [`BroadcastLayer`]'s per-event
+/// filter, so with no consumer events skip rate limiting and conversion entirely.
+///
+/// Reads [`LIVE_SUBSCRIPTIONS`] rather than `Sender::receiver_count()`, which takes the
+/// broadcast channel's mutex and so would contend on every event across threads.
 fn should_process_tracing_event() -> bool {
-    get_early_buffer().is_some() || maybe_get_trace_sender().is_some()
+    SHOULD_BUFFER.load(Ordering::Relaxed) || LIVE_SUBSCRIPTIONS.load(Ordering::Relaxed) > 0
 }
 
 /// Attempts to buffer an event into the early buffer.
@@ -294,17 +316,21 @@ pub fn stop_early_buffering() {
 pub struct TraceSubscription {
     buffered_events_rx: Option<oneshot::Receiver<Vec<LogEvent>>>,
     trace_rx: Receiver<LogEvent>,
+    guard: SubscriptionGuard,
 }
 
 impl TraceSubscription {
     /// Registers a subscription to the internal log event stream.
     pub fn subscribe() -> TraceSubscription {
+        // Counted before the receiver exists, so no event sent to it is filtered out.
+        let guard = SubscriptionGuard::acquire();
         let buffered_events_rx = try_register_for_early_events();
         let trace_rx = get_trace_receiver();
 
         Self {
             buffered_events_rx,
             trace_rx,
+            guard,
         }
     }
 
@@ -326,7 +352,34 @@ impl TraceSubscription {
     pub fn into_stream(self) -> impl Stream<Item = LogEvent> + Unpin {
         // We ignore errors because the only error we get is when the broadcast receiver lags, and there's nothing we
         // can actually do about that so there's no reason to force callers to even deal with it.
-        BroadcastStream::new(self.trace_rx).filter_map(|event| ready(event.ok()))
+        let Self {
+            trace_rx, guard, ..
+        } = self;
+        // The stream owns the guard, so the subscription stays counted until the stream is dropped.
+        BroadcastStream::new(trace_rx).filter_map(move |event| {
+            let _ = &guard;
+            ready(event.ok())
+        })
+    }
+}
+
+/// Number of live [`TraceSubscription`]s (or streams made from one); read by
+/// [`should_process_tracing_event`] on every event.
+static LIVE_SUBSCRIPTIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// Holds one count in [`LIVE_SUBSCRIPTIONS`] for as long as it lives.
+struct SubscriptionGuard;
+
+impl SubscriptionGuard {
+    fn acquire() -> Self {
+        LIVE_SUBSCRIPTIONS.fetch_add(1, Ordering::Relaxed);
+        SubscriptionGuard
+    }
+}
+
+impl Drop for SubscriptionGuard {
+    fn drop(&mut self) {
+        LIVE_SUBSCRIPTIONS.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -347,23 +400,22 @@ where
     S: Subscriber + 'static + for<'lookup> LookupSpan<'lookup>,
 {
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
-        if should_process_tracing_event() {
-            let mut log = LogEvent::from(event);
-            // Add span fields if available
-            if let Some(parent_span) = ctx.event_span(event) {
-                for span in parent_span.scope().from_root() {
-                    if let Some(fields) = span.extensions().get::<SpanFields>() {
-                        for (k, v) in &fields.0 {
-                            log.insert(event_path!("vector", *k), v.clone());
-                        }
+        // Only reached when the layer's filter in `init` accepted the event, i.e. someone consumes it.
+        let mut log = LogEvent::from(event);
+        // Add span fields if available
+        if let Some(parent_span) = ctx.event_span(event) {
+            for span in parent_span.scope().from_root() {
+                if let Some(fields) = span.extensions().get::<SpanFields>() {
+                    for (k, v) in &fields.0 {
+                        log.insert(event_path!("vector", *k), v.clone());
                     }
                 }
             }
-            // Try buffering the event, and if we're not buffering anymore, try to
-            // send it along via the trace sender if it's been established.
-            if !try_buffer_event(&log) {
-                try_broadcast_event(log);
-            }
+        }
+        // Try buffering the event, and if we're not buffering anymore, try to
+        // send it along via the trace sender if it's been established.
+        if !try_buffer_event(&log) {
+            try_broadcast_event(log);
         }
     }
 
@@ -422,199 +474,462 @@ impl tracing::field::Visit for SpanFields {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::Ordering;
-    use std::sync::{Arc, Barrier, Mutex, MutexGuard};
-    use std::thread;
+    use std::collections::HashMap;
+    use std::str::FromStr;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
 
-    use super::{console_enabled, enable_console_output, CONSOLE_ENABLED};
+    use tracing::Subscriber;
+    use tracing_limit::RateLimitedLayer;
+    use tracing_subscriber::{
+        filter::{dynamic_filter_fn, FilterExt, LevelFilter, Targets},
+        fmt::writer::{MakeWriter, MakeWriterExt},
+        layer::{Context, Filter, SubscriberExt},
+        registry::LookupSpan,
+        Layer, Registry,
+    };
+    use vrl::value::Value;
 
-    // `CONSOLE_ENABLED` is a process-global. These tests both read and write it,
-    // so when several of them share a process (as under plain `cargo test`) they
-    // must not run concurrently or they would clobber each other's assertions.
-    // This lock serializes them; each test also restores the flag on exit via
-    // `save_gate`. (Under `cargo-nextest`, the fork's runner, every test gets its
-    // own process, so this is simply a no-op safety net.)
-    static GATE_TEST_LOCK: Mutex<()> = Mutex::new(());
+    use super::{
+        console_enabled, enable_console_output, gate, BroadcastLayer, SpanFields,
+        TraceSubscription, CONSOLE_ENABLED, LIVE_SUBSCRIPTIONS,
+    };
 
-    fn gate_guard() -> MutexGuard<'static, ()> {
-        // Tolerate poisoning: a panic in one test must not wedge the others.
-        GATE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
+    /// Captures everything a fmt layer writes so tests can assert on it.
+    #[derive(Clone)]
+    struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
 
-    /// Restores `CONSOLE_ENABLED` to its captured value when dropped, even if the
-    /// test panics.
-    struct RestoreGate(bool);
-
-    impl Drop for RestoreGate {
-        fn drop(&mut self) {
-            CONSOLE_ENABLED.store(self.0, Ordering::Release);
+    impl std::io::Write for CaptureWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
         }
     }
 
-    fn save_gate() -> RestoreGate {
-        RestoreGate(CONSOLE_ENABLED.load(Ordering::Acquire))
+    impl<'a> MakeWriter<'a> for CaptureWriter {
+        type Writer = CaptureWriter;
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
     }
 
-    /// `enable_console_output` flips the gate on, and it is idempotent.
+    /// Defines a test-local on/off flag and the `fn() -> bool` that reads it. The tests below use
+    /// these instead of `CONSOLE_ENABLED`, which other modules' tests also write through
+    /// `trace::init` (so it can flip mid-test under plain `cargo test`).
+    macro_rules! local_gate {
+        ($flag:ident, $reader:ident) => {
+            static $flag: AtomicBool = AtomicBool::new(true);
+            fn $reader() -> bool {
+                $flag.load(Ordering::Relaxed)
+            }
+        };
+    }
+
+    /// The live-subscription count backs the broadcast layer's filter, so it must rise on
+    /// subscribe and fall when either the subscription or the stream made from it is dropped.
+    /// Compared against a baseline since other tests in the process may hold subscriptions.
     #[test]
-    fn enable_console_output_sets_the_gate() {
-        let _lock = gate_guard();
-        let _restore = save_gate();
+    fn live_subscription_count_tracks_subscription_and_stream_lifetimes() {
+        let live = || LIVE_SUBSCRIPTIONS.load(Ordering::Relaxed);
+        let baseline = live();
 
-        // Simulate `--disable-console-logs`.
-        CONSOLE_ENABLED.store(false, Ordering::Release);
-        assert!(!console_enabled(), "gate should start disabled");
+        let subscription = TraceSubscription::subscribe();
+        assert_eq!(live(), baseline + 1);
+        drop(subscription);
+        assert_eq!(live(), baseline);
 
-        enable_console_output();
-        assert!(
-            console_enabled(),
-            "gate should be enabled after shutdown hook"
+        let stream = TraceSubscription::subscribe().into_stream();
+        assert_eq!(
+            live(),
+            baseline + 1,
+            "the stream must keep the subscription counted"
         );
-
-        // Idempotent: calling again keeps it enabled.
-        enable_console_output();
-        assert!(console_enabled());
+        drop(stream);
+        assert_eq!(live(), baseline);
     }
 
-    /// End-to-end at the layer level: the console writer discards output while the
-    /// gate is disabled, then emits once it is re-enabled (the shutdown path).
-    /// Wired exactly like `init` — `writer.with_filter(|_| console_enabled())` —
-    /// but capturing into a buffer instead of writing to stderr.
+    /// End-to-end at the layer level: the console layer's filter rejects events while
+    /// the gate is disabled, then accepts them once it is re-enabled (the shutdown path).
+    /// Wired like `init` — `gate(console_enabled).and(level filter)` — but capturing into a
+    /// buffer instead of writing to stderr. This is the only test that drives the real
+    /// `CONSOLE_ENABLED` and `enable_console_output()`; it leaves the flag enabled.
     #[test]
-    fn console_writer_suppresses_while_disabled_then_emits_after_enable() {
-        use tracing_subscriber::filter::LevelFilter;
-        use tracing_subscriber::fmt::writer::{MakeWriter, MakeWriterExt};
-        use tracing_subscriber::layer::SubscriberExt;
-        use tracing_subscriber::Layer;
-
-        // Captures everything the console layer writes so we can assert on it.
-        #[derive(Clone)]
-        struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
-
-        impl std::io::Write for CaptureWriter {
-            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(buf);
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
-        impl<'a> MakeWriter<'a> for CaptureWriter {
-            type Writer = CaptureWriter;
-            fn make_writer(&'a self) -> Self::Writer {
-                self.clone()
-            }
-        }
-
-        let _lock = gate_guard();
-        let _restore = save_gate();
-
-        let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
-        // Same wiring as `init`: the writer is gated on `console_enabled()`.
-        let writer = CaptureWriter(Arc::clone(&buf)).with_filter(|_meta| console_enabled());
-        let layer = tracing_subscriber::fmt::layer()
-            .with_writer(writer)
-            .with_filter(LevelFilter::INFO);
-        let subscriber = tracing_subscriber::registry().with(layer);
-
-        tracing::subscriber::with_default(subscriber, || {
-            CONSOLE_ENABLED.store(false, Ordering::Release);
+    fn console_filter_suppresses_while_disabled_then_emits_after_enable() {
+        let out = capture(gate(console_enabled).and(LevelFilter::INFO), || {
+            CONSOLE_ENABLED.store(false, Ordering::Relaxed);
             tracing::info!("while-disabled");
             enable_console_output(); // the shutdown hook
             tracing::info!("after-enable");
         });
 
-        let out = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
         assert!(
             !out.contains("while-disabled"),
-            "the writer must discard output while the gate is disabled; got: {out:?}"
+            "the filter must reject events while the gate is disabled; got: {out:?}"
         );
         assert!(
             out.contains("after-enable"),
-            "the writer must emit once the gate is re-enabled; got: {out:?}"
+            "the filter must accept events once the gate is re-enabled; got: {out:?}"
         );
     }
 
-    /// Race coverage: many threads concurrently read the gate (`console_enabled`,
-    /// the per-event filter path) while others flip it in both directions —
-    /// including the shutdown hook. No thread may panic, and the atomic must never
-    /// tear, regardless of how reads and writes interleave.
+    /// The gate must only switch events off. A span rejected at creation stays invisible to
+    /// the layer for good, so a span created while the gate is disabled must still carry its
+    /// fields once the gate is re-enabled (the shutdown path).
     #[test]
-    fn concurrent_gate_access_never_panics() {
-        let _lock = gate_guard();
-        let _restore = save_gate();
+    fn span_created_while_console_disabled_keeps_its_fields_after_enable() {
+        local_gate!(ENABLED, enabled);
 
-        const THREADS: usize = 16;
-        const ITERS: usize = 5_000;
-        let barrier = Arc::new(Barrier::new(THREADS));
+        let out = capture(gate(enabled).and(LevelFilter::INFO), || {
+            ENABLED.store(false, Ordering::Relaxed);
+            let span = tracing::error_span!("sink", component_id = "my_sink");
+            ENABLED.store(true, Ordering::Relaxed);
+            span.in_scope(|| tracing::info!("inside-span"));
+        });
 
-        let handles: Vec<_> = (0..THREADS)
-            .map(|t| {
-                let barrier = Arc::clone(&barrier);
-                thread::spawn(move || {
-                    barrier.wait(); // maximize overlap
-                    for i in 0..ITERS {
-                        match t % 3 {
-                            // Readers: the hot per-event filter check. `black_box`
-                            // keeps the read from being optimized away.
-                            0 => {
-                                std::hint::black_box(console_enabled());
+        assert!(out.contains("component_id"), "got: {out:?}");
+        assert!(out.contains("inside-span"), "got: {out:?}");
+    }
+
+    /// `gate()` is combined with the `--log-level` targets via `.and(..)`. A dynamic filter has
+    /// no max-level hint of its own, which would discard the level cap and raise the global max
+    /// level, so disabled `debug!`/`trace!` callsites would stop short-circuiting.
+    #[test]
+    fn gate_preserves_level_cap_in_max_level_hint() {
+        let filter = gate::<Registry>(console_enabled).and(LevelFilter::INFO);
+        assert_eq!(filter.max_level_hint(), Some(LevelFilter::INFO));
+    }
+
+    /// Same as above, but with the `Targets` filter that `init` really builds from `--log-level`.
+    #[test]
+    fn gate_preserves_targets_cap_in_max_level_hint() {
+        let targets = Targets::from_str("warn").unwrap();
+        let filter = gate::<Registry>(console_enabled).and(targets);
+        assert_eq!(filter.max_level_hint(), Some(LevelFilter::WARN));
+    }
+
+    /// Runs `run` under a subscriber with one fmt layer behind `filter`; returns what it wrote.
+    fn capture<F>(filter: F, run: impl FnOnce()) -> String
+    where
+        F: Filter<Registry> + Send + Sync + 'static,
+    {
+        let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let layer = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(CaptureWriter(Arc::clone(&buf)))
+            .with_filter(filter);
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), run);
+        let bytes = buf.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// Builds the console layer in each shape `init` can produce: text or JSON, with or without
+    /// the `RateLimitedLayer` wrapper.
+    fn console_shaped_layer(
+        json: bool,
+        rate_limited: bool,
+        buf: &Arc<Mutex<Vec<u8>>>,
+    ) -> Box<dyn Layer<Registry> + Send + Sync> {
+        let base = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(CaptureWriter(Arc::clone(buf)));
+        match (json, rate_limited) {
+            (false, false) => Box::new(base),
+            (true, false) => Box::new(base.json()),
+            (false, true) => Box::new(RateLimitedLayer::new(base).with_default_limit(10)),
+            (true, true) => Box::new(RateLimitedLayer::new(base.json()).with_default_limit(10)),
+        }
+    }
+
+    /// Every combination of: gate on/off when the span is created, gate on/off when the event is
+    /// emitted, event level below/at the `--log-level` cap, text/JSON format, and with/without
+    /// the rate limiter (32 cases). An event must be written exactly when the gate is on at emit
+    /// time and its level is allowed, and whenever it is written it must carry the span's fields.
+    #[test]
+    fn gate_behaviour_matrix() {
+        local_gate!(ENABLED, enabled);
+
+        let mut cases = 0;
+        for span_gate_on in [false, true] {
+            for event_gate_on in [false, true] {
+                for below_cap in [false, true] {
+                    for json in [false, true] {
+                        for rate_limited in [false, true] {
+                            let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+                            let layer = console_shaped_layer(json, rate_limited, &buf)
+                                .with_filter(gate(enabled).and(Targets::from_str("info").unwrap()));
+                            let subscriber = tracing_subscriber::registry().with(layer);
+
+                            tracing::subscriber::with_default(subscriber, || {
+                                ENABLED.store(span_gate_on, Ordering::Relaxed);
+                                let span =
+                                    tracing::error_span!("sink", component_id = "matrix_sink");
+                                ENABLED.store(event_gate_on, Ordering::Relaxed);
+                                span.in_scope(|| {
+                                    if below_cap {
+                                        tracing::debug!("matrix-event");
+                                    } else {
+                                        tracing::info!("matrix-event");
+                                    }
+                                });
+                                ENABLED.store(true, Ordering::Relaxed);
+                            });
+
+                            let out = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
+                            let case = format!(
+                                "span_gate_on={span_gate_on} event_gate_on={event_gate_on} \
+                                 below_cap={below_cap} json={json} rate_limited={rate_limited}; \
+                                 got: {out:?}"
+                            );
+                            if event_gate_on && !below_cap {
+                                assert!(out.contains("matrix-event"), "event missing: {case}");
+                                assert!(out.contains("matrix_sink"), "span fields missing: {case}");
+                            } else {
+                                assert!(!out.contains("matrix-event"), "event leaked: {case}");
                             }
-                            // Writers: flip the gate both ways for maximum contention.
-                            1 => CONSOLE_ENABLED.store(i % 2 == 0, Ordering::Release),
-                            // The shutdown hook, racing everything else.
-                            _ => enable_console_output(),
+                            cases += 1;
                         }
                     }
-                })
-            })
-            .collect();
-
-        for handle in handles {
-            handle
-                .join()
-                .expect("no thread may panic under concurrent gate access");
+                }
+            }
         }
-
-        // With all threads joined and no concurrent writers, the shutdown hook
-        // leaves the gate enabled.
-        enable_console_output();
-        assert!(console_enabled());
+        assert_eq!(cases, 32);
     }
 
-    /// Visibility/idempotency under concurrency: many threads calling the shutdown
-    /// hook at once converge to "enabled", and the final `Release` store is observed
-    /// by a subsequent `Acquire` read.
+    /// Both parent and child span fields survive when the whole chain is created while disabled.
     #[test]
-    fn concurrent_enable_converges_to_enabled() {
-        let _lock = gate_guard();
-        let _restore = save_gate();
+    fn nested_spans_created_while_gate_is_off_keep_all_fields() {
+        local_gate!(ENABLED, enabled);
 
-        CONSOLE_ENABLED.store(false, Ordering::Release);
+        let out = capture(gate(enabled).and(LevelFilter::INFO), || {
+            ENABLED.store(false, Ordering::Relaxed);
+            let parent = tracing::error_span!("source", component_id = "parent_id");
+            let child = tracing::error_span!(parent: &parent, "inner", inner_field = "child_value");
+            ENABLED.store(true, Ordering::Relaxed);
+            child.in_scope(|| tracing::info!("nested-event"));
+        });
 
-        const THREADS: usize = 32;
-        let barrier = Arc::new(Barrier::new(THREADS));
-        let handles: Vec<_> = (0..THREADS)
-            .map(|_| {
-                let barrier = Arc::clone(&barrier);
-                thread::spawn(move || {
-                    barrier.wait();
-                    enable_console_output();
-                })
-            })
-            .collect();
+        assert!(out.contains("parent_id"), "got: {out:?}");
+        assert!(out.contains("child_value"), "got: {out:?}");
+    }
 
-        for handle in handles {
-            handle.join().expect("enable_console_output must not panic");
-        }
+    /// A span created while enabled survives a disable/enable cycle, and events recorded while
+    /// disabled inside it are dropped rather than buffered or replayed.
+    #[test]
+    fn span_created_while_enabled_survives_disable_enable_cycle() {
+        local_gate!(ENABLED, enabled);
+
+        let out = capture(gate(enabled).and(LevelFilter::INFO), || {
+            ENABLED.store(true, Ordering::Relaxed);
+            let span = tracing::error_span!("sink", component_id = "my_sink");
+            span.in_scope(|| {
+                tracing::info!("first");
+                ENABLED.store(false, Ordering::Relaxed);
+                tracing::info!("dropped");
+                ENABLED.store(true, Ordering::Relaxed);
+                tracing::info!("last");
+            });
+        });
 
         assert!(
-            console_enabled(),
-            "concurrent enable calls must leave the gate enabled"
+            out.contains("first") && out.contains("last"),
+            "got: {out:?}"
         );
+        assert!(!out.contains("dropped"), "got: {out:?}");
+        assert_eq!(out.matches("component_id").count(), 2, "got: {out:?}");
+    }
+
+    /// Two gated layers with their own flags (console vs broadcast in `init`) are independent:
+    /// switching one off must not affect what the other sees.
+    #[test]
+    fn gates_on_separate_layers_are_independent() {
+        local_gate!(FIRST, first);
+        local_gate!(SECOND, second);
+
+        let first_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let second_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+        // Generic over the subscriber so the same builder works at both stack positions.
+        fn layer<S>(
+            buf: &Arc<Mutex<Vec<u8>>>,
+        ) -> tracing_subscriber::fmt::Layer<
+            S,
+            tracing_subscriber::fmt::format::DefaultFields,
+            tracing_subscriber::fmt::format::Format,
+            CaptureWriter,
+        >
+        where
+            S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+        {
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(CaptureWriter(Arc::clone(buf)))
+        }
+        let subscriber = tracing_subscriber::registry()
+            .with(layer(&first_buf).with_filter(gate(first).and(LevelFilter::INFO)))
+            .with(layer(&second_buf).with_filter(gate(second).and(LevelFilter::INFO)));
+
+        tracing::subscriber::with_default(subscriber, || {
+            FIRST.store(false, Ordering::Relaxed);
+            let span = tracing::error_span!("sink", component_id = "my_sink");
+            span.in_scope(|| tracing::info!("event"));
+        });
+
+        let first_out = String::from_utf8(first_buf.lock().unwrap().clone()).unwrap();
+        let second_out = String::from_utf8(second_buf.lock().unwrap().clone()).unwrap();
+        assert!(first_out.is_empty(), "got: {first_out:?}");
+        assert!(second_out.contains("event"), "got: {second_out:?}");
+        assert!(second_out.contains("component_id"), "got: {second_out:?}");
+    }
+
+    /// The `SpanFields` the `BroadcastLayer` stored for `span`, i.e. what becomes
+    /// `vector.component_*` on internal log events; `None` if the layer never saw the span.
+    fn broadcast_span_fields(span: &tracing::Span) -> Option<HashMap<&'static str, Value>> {
+        tracing::dispatcher::get_default(|dispatch| {
+            let registry = dispatch.downcast_ref::<Registry>()?;
+            let data = registry.span(&span.id()?)?;
+            let fields = data.extensions().get::<SpanFields>().map(|f| f.0.clone());
+            fields
+        })
+    }
+
+    /// The broadcast layer feeds `internal_logs` and is gated on whether anyone consumes it. It
+    /// must still record span fields for spans created while its gate is closed (e.g. components
+    /// added while no `internal_logs` source exists), or their events never get
+    /// `vector.component_*` once a source is added. Checked with and without the rate limiter,
+    /// as `init` wraps it. Only spans are created, so nothing reaches the global buffer/channel.
+    #[test]
+    fn broadcast_layer_records_span_fields_whatever_the_gate_state() {
+        local_gate!(ENABLED, enabled);
+
+        for gate_on in [false, true] {
+            for rate_limited in [false, true] {
+                let layer: Box<dyn Layer<Registry> + Send + Sync> = if rate_limited {
+                    Box::new(RateLimitedLayer::new(BroadcastLayer::new()).with_default_limit(10))
+                } else {
+                    Box::new(BroadcastLayer::new())
+                };
+                let filter = gate(enabled).and(Targets::from_str("info").unwrap());
+                let subscriber = tracing_subscriber::registry().with(layer.with_filter(filter));
+
+                let fields = tracing::subscriber::with_default(subscriber, || {
+                    ENABLED.store(gate_on, Ordering::Relaxed);
+                    let span = tracing::error_span!(
+                        "sink",
+                        component_id = "bcast_sink",
+                        component_type = "blackhole",
+                        other = "not-a-component-field",
+                    );
+                    ENABLED.store(true, Ordering::Relaxed);
+                    broadcast_span_fields(&span)
+                });
+
+                let case = format!("gate_on={gate_on} rate_limited={rate_limited}");
+                let fields =
+                    fields.unwrap_or_else(|| panic!("broadcast layer never saw the span: {case}"));
+                assert_eq!(
+                    fields.get("component_id"),
+                    Some(&Value::from("bcast_sink")),
+                    "{case}"
+                );
+                assert_eq!(
+                    fields.get("component_type"),
+                    Some(&Value::from("blackhole")),
+                    "{case}"
+                );
+                assert!(!fields.contains_key("other"), "{case}");
+            }
+        }
+    }
+
+    /// Manual micro-benchmark, not run by default:
+    ///
+    /// `cargo test --release --lib trace::tests::perf_console_gate -- --ignored --nocapture`
+    ///
+    /// Per event and per span, with the console layer switched off, compares:
+    /// - `writer drop`: the base branch, which formatted each event and dropped it in the writer;
+    /// - `gate (spans gated)`: this PR before the review fix, which also rejected spans;
+    /// - `gate`: the current `gate()`;
+    ///
+    /// plus the console switched on (writing to `io::sink`) for reference. Prints a table and
+    /// asserts nothing about timing, so it cannot flake.
+    #[test]
+    #[ignore]
+    fn perf_console_gate() {
+        const N: u32 = 200_000;
+
+        fn off() -> bool {
+            false
+        }
+        fn on() -> bool {
+            true
+        }
+        fn gate_spans_too<S>(enabled: fn() -> bool) -> impl Filter<S> {
+            dynamic_filter_fn(move |_: &tracing::Metadata<'_>, _: &Context<'_, S>| enabled())
+                .with_max_level_hint(LevelFilter::TRACE)
+        }
+        fn targets() -> Targets {
+            Targets::from_str("info").unwrap()
+        }
+        fn sink_layer<S>() -> impl Layer<S>
+        where
+            S: Subscriber + for<'a> LookupSpan<'a>,
+        {
+            RateLimitedLayer::new(tracing_subscriber::fmt::layer().with_writer(std::io::sink))
+                .with_default_limit(10)
+        }
+        /// Returns (ns per event inside a span, ns per span created and closed).
+        fn measure<S: Subscriber + Send + Sync + 'static>(subscriber: S) -> (f64, f64) {
+            tracing::subscriber::with_default(subscriber, || {
+                let span = tracing::info_span!("sink", component_id = "perf_sink");
+                let _entered = span.enter();
+                let start = Instant::now();
+                for i in 0..N {
+                    tracing::info!(message = "Perf event.", i, component_kind = "sink");
+                }
+                let per_event = start.elapsed().as_nanos() as f64 / f64::from(N);
+
+                let start = Instant::now();
+                for i in 0..N {
+                    drop(tracing::info_span!("inner", component_id = "perf_sink", i));
+                }
+                let per_span = start.elapsed().as_nanos() as f64 / f64::from(N);
+                (per_event, per_span)
+            })
+        }
+
+        let writer_drop = measure(
+            tracing_subscriber::registry().with(
+                RateLimitedLayer::new(
+                    tracing_subscriber::fmt::layer()
+                        .with_writer(std::io::sink.with_filter(|_: &tracing::Metadata<'_>| off())),
+                )
+                .with_default_limit(10)
+                .with_filter(targets()),
+            ),
+        );
+        let spans_gated = measure(
+            tracing_subscriber::registry()
+                .with(sink_layer().with_filter(gate_spans_too(off).and(targets()))),
+        );
+        let current = measure(
+            tracing_subscriber::registry().with(sink_layer().with_filter(gate(off).and(targets()))),
+        );
+        let console_on = measure(
+            tracing_subscriber::registry().with(sink_layer().with_filter(gate(on).and(targets()))),
+        );
+
+        println!("\nconsole layer, {N} iterations (ns/op)");
+        println!("{:<34} {:>10} {:>10}", "variant", "event", "span");
+        for (name, (event, span)) in [
+            ("console off: writer drop (base)", writer_drop),
+            ("console off: gate, spans gated", spans_gated),
+            ("console off: gate (this PR)", current),
+            ("console on (io::sink)", console_on),
+        ] {
+            println!("{name:<34} {event:>10.1} {span:>10.1}");
+        }
     }
 }
