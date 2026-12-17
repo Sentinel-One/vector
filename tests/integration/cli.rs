@@ -234,3 +234,131 @@ fn validate(config: &str) -> i32 {
     );
     output.status.code().unwrap()
 }
+
+/// A config that fails before the topology starts: the sink's input does not exist.
+const MISSING_INPUT: &str = r#"
+data_dir = "${VECTOR_DATA_DIR}"
+
+[sources.in]
+    type = "demo_logs"
+    format = "shuffle"
+    lines = ["log"]
+
+[sinks.out]
+    inputs = ["missing"]
+    type = "blackhole"
+"#;
+
+/// `vector` with `config`, the given extra arguments and environment, and no inherited
+/// `VECTOR_LOG_TO_CONSOLE`.
+fn vector_with_log_to_console(config: &str, args: &[&str], env: &[(&str, &str)]) -> Command {
+    let mut cmd = Command::cargo_bin("vector").unwrap();
+    cmd.arg("--config")
+        .arg(create_file(config))
+        .args(args)
+        .env("VECTOR_DATA_DIR", create_directory())
+        .env_remove("VECTOR_LOG_TO_CONSOLE")
+        .envs(env.iter().copied());
+    cmd
+}
+
+/// `--log-to-console` only mutes once the topology has started, so an error that stops Vector
+/// during startup (which the `internal_logs` source never receives) still reaches the console.
+#[test]
+fn log_to_console_keeps_startup_errors_on_console() {
+    for mode in ["always", "never", "during-shutdown"] {
+        let output = vector_with_log_to_console(MISSING_INPUT, &["--log-to-console", mode], &[])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        assert_eq!(
+            output.status.code(),
+            Some(exitcode::CONFIG),
+            "{mode}: {stderr}"
+        );
+        assert!(stderr.contains("Configuration error."), "{mode}: {stderr}");
+        assert!(
+            !stderr.contains("Console logging disabled"),
+            "{mode}: the topology never started, so nothing may be muted: {stderr}"
+        );
+    }
+}
+
+/// What reaches the console once the topology is running: every mode logs startup; muting
+/// modes log one WARN notice and go quiet ("Signal received." is logged after startup);
+/// `during-shutdown` comes back for shutdown ("Vector has stopped."). Also covers the
+/// `VECTOR_LOG_TO_CONSOLE` env var and the flag winning over it. Nothing goes to stdout.
+#[cfg(unix)]
+#[test]
+fn log_to_console_mutes_after_startup_and_restores_at_shutdown() {
+    use nix::{
+        sys::signal::{kill, Signal},
+        unistd::Pid,
+    };
+    use std::{process::Stdio, thread::sleep, time::Duration};
+
+    // (label, args, env, effective mode)
+    let cases: [(&str, &[&str], &[(&str, &str)], &str); 5] = [
+        ("default", &[], &[], "always"),
+        ("flag never", &["--log-to-console", "never"], &[], "never"),
+        (
+            "flag during-shutdown",
+            &["--log-to-console", "during-shutdown"],
+            &[],
+            "during-shutdown",
+        ),
+        (
+            "env never",
+            &[],
+            &[("VECTOR_LOG_TO_CONSOLE", "never")],
+            "never",
+        ),
+        (
+            "flag always over env never",
+            &["--log-to-console", "always"],
+            &[("VECTOR_LOG_TO_CONSOLE", "never")],
+            "always",
+        ),
+    ];
+
+    // Run every case at once so the test waits for startup only once.
+    let children: Vec<_> = cases
+        .iter()
+        .map(|(_, args, env, _)| {
+            vector_with_log_to_console(DEMO_TO_BLACKHOLE, args, env)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    sleep(Duration::from_secs(2));
+    for child in &children {
+        kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM).unwrap();
+    }
+
+    for ((label, _, _, mode), child) in cases.iter().zip(children) {
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let case = format!("{label}: {stderr}");
+        let muted = *mode != "always";
+
+        assert!(output.status.success(), "{case}");
+        assert!(stderr.contains("Vector has started."), "{case}");
+        assert_eq!(
+            stderr.contains(&format!(
+                "Console logging disabled. Configure an `internal_logs` source to capture these logs. log_to_console=\"{mode}\""
+            )),
+            muted,
+            "{case}"
+        );
+        assert_eq!(stderr.contains("Signal received."), !muted, "{case}");
+        assert_eq!(
+            stderr.contains("Vector has stopped."),
+            *mode != "never",
+            "{case}"
+        );
+        assert_no_log_lines(output.stdout);
+    }
+}

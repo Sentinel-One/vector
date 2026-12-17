@@ -408,9 +408,9 @@ pub enum LogFormat {
 pub enum LogToConsole {
     /// Always write internal logs to the console.
     Always,
-    /// Never write internal logs to the console.
+    /// Write internal logs to the console only until the topology has started.
     Never,
-    /// Write internal logs to the console only once shutdown begins.
+    /// Write internal logs to the console until the topology has started, and again once shutdown begins.
     DuringShutdown,
 }
 
