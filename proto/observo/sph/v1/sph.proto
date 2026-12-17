@@ -2,6 +2,9 @@ syntax = "proto3";
 
 package observo.sph.v1;
 
+option java_package = "ai.observo.api.sph.v1";
+option java_outer_classname = "SphProto";
+
 import "opentelemetry/proto/logs/v1/logs.proto";
 import "opentelemetry/proto/metrics/v1/metrics.proto";
 import "opentelemetry/proto/trace/v1/trace.proto";
