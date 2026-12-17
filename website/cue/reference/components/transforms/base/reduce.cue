@@ -7,7 +7,7 @@ base: components: transforms: reduce: configuration: {
 			for that grouping is flushed. Checked every flush_period_ms.
 			"""
 		required: false
-		type: uint: {}
+		type: uint: unit: "milliseconds"
 	}
 	ends_when: {
 		description: """
