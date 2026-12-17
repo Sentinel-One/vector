@@ -10820,6 +10820,7 @@ dependencies = [
  "jaqwasm",
  "keyed_priority_queue",
  "lext",
+ "libc",
  "lru",
  "metrics",
  "mlua",

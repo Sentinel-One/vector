@@ -48,6 +48,14 @@ where
     }
 }
 
+/// Metadata for an optional duration. Only the unit: the inner number schema already carries the
+/// numeric type, and repeating a key here would turn its value into an array.
+fn optional_duration_metadata(unit: &'static str) -> Metadata {
+    let mut metadata = Metadata::default();
+    metadata.add_custom_attribute(CustomAttribute::kv(constants::DOCS_META_TYPE_UNIT, unit));
+    metadata
+}
+
 impl Configurable for serde_with::DurationSeconds<u64, serde_with::formats::Strict> {
     fn referenceable_name() -> Option<&'static str> {
         // We're masking the type parameters here because we only deal with whole seconds via this
@@ -134,7 +142,53 @@ impl Configurable for serde_with::DurationMilliSeconds<u64, serde_with::formats:
     }
 }
 
+impl Configurable for serde_with::DurationMilliSecondsWithFrac<f64, serde_with::formats::Strict> {
+    fn referenceable_name() -> Option<&'static str> {
+        // We're masking the type parameters here because we only deal with fractional milliseconds via
+        // this version, and handle whole milliseconds with `DurationMilliSeconds<u64, Strict>`, which we
+        // expose as `serde_with::DurationMilliSeconds`.
+        Some("serde_with::DurationFractionalMilliSeconds")
+    }
+
+    fn metadata() -> Metadata {
+        let mut metadata = Metadata::default();
+        metadata.set_description("A span of time, in fractional milliseconds.");
+        metadata.add_custom_attribute(CustomAttribute::kv(
+            constants::DOCS_META_NUMERIC_TYPE,
+            NumberClass::FloatingPoint,
+        ));
+        metadata.add_custom_attribute(CustomAttribute::kv(
+            constants::DOCS_META_TYPE_UNIT,
+            "milliseconds",
+        ));
+        metadata
+    }
+
+    fn generate_schema(_: &RefCell<SchemaGenerator>) -> Result<SchemaObject, GenerateError> {
+        Ok(generate_number_schema::<f64>())
+    }
+}
+
+impl Configurable
+    for Option<serde_with::DurationMilliSecondsWithFrac<f64, serde_with::formats::Strict>>
+{
+    fn metadata() -> Metadata {
+        optional_duration_metadata("milliseconds")
+    }
+
+    fn generate_schema(gen: &RefCell<SchemaGenerator>) -> Result<SchemaObject, GenerateError>
+    where
+        Self: Sized,
+    {
+        generate_optional_schema(&f64::as_configurable_ref(), gen)
+    }
+}
+
 impl Configurable for Option<serde_with::DurationMilliSeconds<u64, serde_with::formats::Strict>> {
+    fn metadata() -> Metadata {
+        optional_duration_metadata("milliseconds")
+    }
+
     fn generate_schema(gen: &RefCell<SchemaGenerator>) -> Result<SchemaObject, GenerateError>
     where
         Self: Sized,
@@ -146,6 +200,10 @@ impl Configurable for Option<serde_with::DurationMilliSeconds<u64, serde_with::f
 impl Configurable
     for Option<serde_with::DurationSecondsWithFrac<f64, serde_with::formats::Strict>>
 {
+    fn metadata() -> Metadata {
+        optional_duration_metadata("seconds")
+    }
+
     fn generate_schema(gen: &RefCell<SchemaGenerator>) -> Result<SchemaObject, GenerateError>
     where
         Self: Sized,
