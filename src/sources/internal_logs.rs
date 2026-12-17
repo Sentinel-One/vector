@@ -218,6 +218,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        cli::LogToConsole,
         event::Event,
         test_util::{
             collect_ready,
@@ -238,10 +239,10 @@ mod tests {
     // `start_source` helper) panics when called more than once.
     #[tokio::test]
     async fn receives_logs() {
-        // `disable_console = true` here is deliberate: it proves that muting the
-        // console output (the `--disable-console-logs` path) does not disturb the
-        // broadcast path, so the `internal_logs` source still receives every event.
-        trace::init(false, false, "debug", 10, true);
+        // `LogToConsole::Never` here is deliberate: it proves that muting the
+        // console output (`--log-to-console never`) does not disturb the broadcast
+        // path, so the `internal_logs` source still receives every event.
+        trace::init(false, false, "debug", 10, LogToConsole::Never);
         trace::reset_early_buffer();
 
         assert_source_compliance(&SOURCE_TAGS, run_test()).await;

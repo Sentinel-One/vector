@@ -17,7 +17,7 @@ use crate::extra_context::ExtraContext;
 #[cfg(feature = "api")]
 use crate::{api, internal_events::ApiStarted};
 use crate::{
-    cli::{handle_config_errors, LogFormat, Opts, RootOpts, WatchConfigMethod},
+    cli::{handle_config_errors, LogFormat, LogToConsole, Opts, RootOpts, WatchConfigMethod},
     config::{self, Config, ConfigPath},
     heartbeat,
     internal_events::{VectorConfigLoadError, VectorQuit, VectorStarted, VectorStopped},
@@ -205,7 +205,7 @@ impl Application {
             opts.root.log_format,
             opts.log_level(),
             opts.root.internal_log_rate_limit,
-            opts.root.disable_console_logs,
+            opts.root.log_to_console,
         );
 
         // After logging (so invalid overrides are reported) and before any config is loaded.
@@ -450,11 +450,10 @@ impl FinishedApplication {
     }
 
     async fn stop(topology_controller: TopologyController, mut signal_rx: SignalRx) -> ExitStatus {
-        // Re-enable console logging for the shutdown phase. If it was disabled via
-        // `--disable-console-logs`, the `internal_logs` source stops reading as soon
-        // as shutdown is signaled, so shutdown-phase logs would otherwise be lost;
-        // routing them back to the console keeps them visible.
-        crate::trace::enable_console_output();
+        // With `--log-to-console during-shutdown`, turn console logging back on: the
+        // `internal_logs` source stops reading as soon as shutdown is signaled, so
+        // shutdown-phase logs would otherwise be lost. No-op for the other modes.
+        crate::trace::on_shutdown_begin();
 
         emit!(VectorStopped);
         tokio::select! {
@@ -593,7 +592,7 @@ pub fn init_logging(
     format: LogFormat,
     log_level: &str,
     rate: u64,
-    disable_console: bool,
+    log_to_console: LogToConsole,
 ) {
     let level = get_log_levels(log_level);
     let json = match format {
@@ -601,19 +600,27 @@ pub fn init_logging(
         LogFormat::Json => true,
     };
 
-    trace::init(color, json, &level, rate, disable_console);
+    trace::init(color, json, &level, rate, log_to_console);
 
     // When console logging is disabled the tracing output no longer reaches the
     // console, so a normal `info!` below would be invisible precisely when an
     // operator is wondering why the console is silent. Emit a single breadcrumb
     // directly to stderr (bypassing the muted tracing layer) to explain it.
-    if disable_console {
+    let breadcrumb = match log_to_console {
+        LogToConsole::Always => None,
+        LogToConsole::Never => Some(
+            "Console logging disabled via --log-to-console never. Configure an \
+             `internal_logs` source to capture these logs.",
+        ),
+        LogToConsole::DuringShutdown => Some(
+            "Console logging disabled until shutdown via --log-to-console during-shutdown. \
+             Configure an `internal_logs` source to capture these logs.",
+        ),
+    };
+    if let Some(breadcrumb) = breadcrumb {
         #[allow(clippy::print_stderr)]
         {
-            eprintln!(
-                "Console logging disabled via --disable-console-logs. Configure an \
-                 `internal_logs` source to capture these logs."
-            );
+            eprintln!("{breadcrumb}");
         }
     }
 
@@ -624,7 +631,7 @@ pub fn init_logging(
     info!(
         message = "Log level is enabled.",
         level = ?level,
-        console_logs = !disable_console,
+        log_to_console = ?log_to_console,
     );
 }
 
