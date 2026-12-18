@@ -17,7 +17,7 @@ use crate::extra_context::ExtraContext;
 #[cfg(feature = "api")]
 use crate::{api, internal_events::ApiStarted};
 use crate::{
-    cli::{handle_config_errors, LogFormat, LogToConsole, Opts, RootOpts, WatchConfigMethod},
+    cli::{handle_config_errors, LogFormat, Opts, RootOpts, WatchConfigMethod},
     config::{self, Config, ConfigPath},
     heartbeat,
     internal_events::{VectorConfigLoadError, VectorQuit, VectorStarted, VectorStopped},
@@ -262,7 +262,6 @@ impl Application {
         crate::trace::stop_early_buffering();
 
         emit!(VectorStarted);
-        apply_log_to_console_after_startup(self.root_opts.log_to_console);
         handle.spawn(heartbeat::heartbeat());
 
         let Self {
@@ -288,7 +287,6 @@ impl Application {
             topology_controller,
             allow_empty_config: root_opts.allow_empty_config,
             allow_component_limit_overrides: root_opts.allow_component_limit_overrides,
-            log_to_console: root_opts.log_to_console,
         })
     }
 }
@@ -301,15 +299,11 @@ pub struct StartedApplication {
     pub topology_controller: SharedTopologyController,
     pub allow_empty_config: bool,
     pub allow_component_limit_overrides: bool,
-    pub log_to_console: LogToConsole,
 }
 
 impl StartedApplication {
     pub async fn run(self) -> ExitStatus {
-        let log_to_console = self.log_to_console;
-        let finished = self.main().await;
-        apply_log_to_console_at_shutdown(log_to_console);
-        finished.shutdown().await
+        self.main().await.shutdown().await
     }
 
     pub async fn main(self) -> FinishedApplication {
@@ -321,7 +315,6 @@ impl StartedApplication {
             internal_topologies,
             allow_empty_config,
             allow_component_limit_overrides,
-            log_to_console: _,
         } = self;
 
         let mut graceful_crash = UnboundedReceiverStream::new(graceful_crash_receiver);
@@ -434,6 +427,9 @@ impl FinishedApplication {
             topology_controller,
             internal_topologies,
         } = self;
+
+        // Console logs muted by `internal_logs.disable_console_logs` come back for shutdown.
+        trace::force_console_on();
 
         // At this point, we'll have the only reference to the shared topology controller and can
         // safely remove it from the wrapper to shut down the topology.
@@ -588,32 +584,6 @@ pub async fn load_configs(
     Ok(config)
 }
 
-/// Applies `--log-to-console` once the topology has started and the `internal_logs` source
-/// has taken over. The console is on until here, so errors that stop Vector during startup,
-/// which `internal_logs` never receives, stay visible.
-fn apply_log_to_console_after_startup(log_to_console: LogToConsole) {
-    // Logged with the same spelling as on the command line.
-    let mode = match log_to_console {
-        LogToConsole::Always => return,
-        LogToConsole::Never => "never",
-        LogToConsole::DuringShutdown => "during-shutdown",
-    };
-    warn!(
-        message =
-            "Console logging disabled. Configure an `internal_logs` source to capture these logs.",
-        log_to_console = mode,
-    );
-    trace::set_console_enabled(false);
-}
-
-/// Applies `--log-to-console` when shutdown begins: `during-shutdown` turns the console back
-/// on, since the `internal_logs` source stops reading as soon as shutdown is signaled.
-fn apply_log_to_console_at_shutdown(log_to_console: LogToConsole) {
-    if log_to_console == LogToConsole::DuringShutdown {
-        trace::set_console_enabled(true);
-    }
-}
-
 pub fn init_logging(color: bool, format: LogFormat, log_level: &str, rate: u64) {
     let level = get_log_levels(log_level);
     let json = match format {
@@ -641,100 +611,7 @@ pub fn watcher_config(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-
-    use tracing_subscriber::{filter::dynamic_filter_fn, layer::SubscriberExt, Layer};
-
     use super::*;
-
-    /// What each `--log-to-console` mode writes to the console in the three phases the app
-    /// drives: startup, running (after `apply_log_to_console_after_startup`) and shutdown
-    /// (after `apply_log_to_console_at_shutdown`). Every mode writes during startup, so errors
-    /// that stop Vector before `internal_logs` takes over are never lost. Muting modes log one
-    /// WARN notice first, through the normal log path, so it follows `--log-format`: checked in
-    /// text and JSON (flattened, as `trace::init` builds it). Filtered per event like the real
-    /// console layer (a plain `filter_fn` caches per callsite and would miss the switch).
-    ///
-    /// The only test that drives the real console switch; it leaves it on when done.
-    #[test]
-    fn log_to_console_mode_across_startup_running_and_shutdown() {
-        for (mode, running, shutdown) in [
-            (LogToConsole::Always, true, true),
-            (LogToConsole::Never, false, false),
-            (LogToConsole::DuringShutdown, false, true),
-        ] {
-            for json in [false, true] {
-                let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
-                let writer = {
-                    let buf = Arc::clone(&buf);
-                    move || CaptureWriter(Arc::clone(&buf))
-                };
-                let fmt = tracing_subscriber::fmt::layer()
-                    .with_ansi(false)
-                    .with_writer(writer);
-                let layer: Box<dyn Layer<_> + Send + Sync> = if json {
-                    Box::new(fmt.json().flatten_event(true))
-                } else {
-                    Box::new(fmt)
-                };
-                let subscriber = tracing_subscriber::registry()
-                    .with(layer.with_filter(dynamic_filter_fn(|_, _| trace::console_enabled())));
-
-                tracing::subscriber::with_default(subscriber, || {
-                    trace::set_console_enabled(true);
-                    info!("phase-startup");
-                    apply_log_to_console_after_startup(mode);
-                    info!("phase-running");
-                    apply_log_to_console_at_shutdown(mode);
-                    info!("phase-shutdown");
-                });
-                trace::set_console_enabled(true);
-
-                let out = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
-                let case = format!("mode={mode:?} json={json}; got: {out:?}");
-                assert!(out.contains("phase-startup"), "{case}");
-                assert_eq!(out.contains("phase-running"), running, "{case}");
-                assert_eq!(out.contains("phase-shutdown"), shutdown, "{case}");
-
-                let notice = out
-                    .lines()
-                    .find(|line| line.contains("Console logging disabled."));
-                assert_eq!(notice.is_some(), mode != LogToConsole::Always, "{case}");
-                let Some(notice) = notice else { continue };
-                // The mode is logged with its command-line spelling, as clap names it.
-                let cli_name = clap::ValueEnum::to_possible_value(&mode).unwrap();
-                let cli_name = cli_name.get_name();
-                if json {
-                    let parsed: serde_json::Value = serde_json::from_str(notice)
-                        .unwrap_or_else(|error| panic!("notice is not JSON ({error}): {case}"));
-                    assert_eq!(parsed["level"], "WARN", "{case}");
-                    assert_eq!(parsed["log_to_console"], cli_name, "{case}");
-                } else {
-                    assert!(
-                        notice.contains(" WARN "),
-                        "notice is not a WARN log: {case}"
-                    );
-                    assert!(
-                        notice.contains(&format!("log_to_console=\"{cli_name}\"")),
-                        "{case}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// Captures what the fmt layer writes.
-    struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
-
-    impl std::io::Write for CaptureWriter {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
 
     // A deeply recursive Lua transform (e.g. flattening an attacker/vendor-controlled nested
     // JSON payload with no depth guard) can overflow a worker thread's default stack and abort

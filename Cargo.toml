@@ -1010,7 +1010,7 @@ websocket-integration-tests = ["sources-websocket", "dep:tokio-tungstenite"]
 windows-event-log-integration-tests = ["sources-windows_event_log-integration-tests"]
 disable-resolv-conf = []
 shutdown-tests = ["api", "sinks-blackhole", "sinks-console", "sinks-prometheus", "sources", "transforms-lua", "transforms-remap", "unix"]
-cli-tests = ["sinks-blackhole", "sinks-socket", "sources-demo_logs", "sources-file"]
+cli-tests = ["sinks-blackhole", "sinks-socket", "sources-demo_logs", "sources-file", "sources-internal_logs", "sources-socket"]
 test-utils = []
 
 observo-lext = ["dep:lext"]

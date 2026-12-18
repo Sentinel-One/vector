@@ -145,16 +145,6 @@ pub struct RootOpts {
     #[arg(long, default_value = "text", env = "VECTOR_LOG_FORMAT")]
     pub log_format: LogFormat,
 
-    /// Control when internal logs are written to the console (stderr).
-    ///
-    /// Does not affect the `internal_logs` source or panic output. Use `never` or
-    /// `during-shutdown` when an `internal_logs` source already ships these logs, to
-    /// avoid double-shipping them to both the console collector and the configured sink.
-    /// `during-shutdown` turns the console back on once shutdown begins, since the
-    /// `internal_logs` source stops reading at that point.
-    #[arg(long, default_value = "always", env = "VECTOR_LOG_TO_CONSOLE")]
-    pub log_to_console: LogToConsole,
-
     /// Control when ANSI terminal formatting is used.
     ///
     /// By default `vector` will try and detect if `stdout` is a terminal, if it is
@@ -405,16 +395,6 @@ pub enum LogFormat {
 }
 
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LogToConsole {
-    /// Always write internal logs to the console.
-    Always,
-    /// Write internal logs to the console only until the topology has started.
-    Never,
-    /// Write internal logs to the console until the topology has started, and again once shutdown begins.
-    DuringShutdown,
-}
-
-#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WatchConfigMethod {
     /// Recommended watcher for the current OS, usually `inotify` for Linux-based systems.
     Recommended,
@@ -435,7 +415,7 @@ pub fn handle_config_errors(errors: Vec<String>) -> exitcode::ExitCode {
 mod tests {
     use clap::Parser;
 
-    use super::{LogToConsole, Opts, SubCommand};
+    use super::{Opts, SubCommand};
 
     fn parse(args: &[&str]) -> Opts {
         Opts::try_parse_from(args).expect("args should parse")
@@ -472,31 +452,6 @@ mod tests {
             Some(SubCommand::Validate(v)) => assert!(v.allow_component_limit_overrides),
             other => panic!("expected the validate subcommand, got {other:?}"),
         }
-    }
-
-    /// Console logging stays on unless asked otherwise, so existing deployments are unchanged.
-    #[test]
-    fn log_to_console_defaults_to_always() {
-        assert_eq!(parse(&["vector"]).root.log_to_console, LogToConsole::Always);
-    }
-
-    /// Each mode is reachable from the command line under its kebab-case name.
-    #[test]
-    fn log_to_console_accepts_every_mode() {
-        for (arg, mode) in [
-            ("always", LogToConsole::Always),
-            ("never", LogToConsole::Never),
-            ("during-shutdown", LogToConsole::DuringShutdown),
-        ] {
-            let opts = parse(&["vector", "--log-to-console", arg]);
-            assert_eq!(opts.root.log_to_console, mode, "--log-to-console {arg}");
-        }
-    }
-
-    /// A typo must fail at startup rather than silently fall back to a mode.
-    #[test]
-    fn log_to_console_rejects_unknown_mode() {
-        assert!(Opts::try_parse_from(["vector", "--log-to-console", "sometimes"]).is_err());
     }
 
     /// And defaults to off there too, so `vector validate` describes a default run.

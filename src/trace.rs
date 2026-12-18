@@ -72,26 +72,60 @@ fn metrics_layer_enabled() -> bool {
     !matches!(std::env::var("DISABLE_INTERNAL_METRICS_TRACING_INTEGRATION"), Ok(x) if x == "true")
 }
 
-/// Controls whether the console log output is written.
-///
-/// On from startup, so errors that stop Vector before the topology starts (which the
-/// `internal_logs` source never receives) still reach the console. The app switches it
-/// with [`set_console_enabled`] per `--log-to-console` once the topology has started and
-/// when shutdown begins.
-static CONSOLE_ENABLED: AtomicBool = AtomicBool::new(true);
+mod console_mute {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-/// Returns whether console log output is currently enabled.
-///
-/// Used as the console layer's per-event filter (see [`init`]): when it returns
-/// `false` the event is rejected before it is rate-limited or formatted.
-pub(crate) fn console_enabled() -> bool {
-    CONSOLE_ENABLED.load(Ordering::Relaxed)
-}
+    /// Number of live [`ConsoleMute`]s, one per running `internal_logs` source with
+    /// `disable_console_logs` set.
+    static CONSOLE_MUTES: AtomicUsize = AtomicUsize::new(0);
 
-/// Turns console log output on or off at runtime. Does not affect the `internal_logs` source.
-pub fn set_console_enabled(enabled: bool) {
-    CONSOLE_ENABLED.store(enabled, Ordering::Relaxed);
+    /// Set once Vector is shutting down or a component has crashed; overrides any mute
+    /// so the logs needed to debug that stay on the console.
+    static CONSOLE_FORCED_ON: AtomicBool = AtomicBool::new(false);
+
+    /// Mutes the console log output for as long as it lives. Does not affect the
+    /// `internal_logs` source.
+    ///
+    /// The private field means [`ConsoleMute::acquire`] is the only way to construct one,
+    /// so every decrement on drop is paired with an increment.
+    pub struct ConsoleMute(());
+
+    impl ConsoleMute {
+        pub fn acquire() -> Self {
+            CONSOLE_MUTES.fetch_add(1, Ordering::Relaxed);
+            Self(())
+        }
+    }
+
+    impl Drop for ConsoleMute {
+        fn drop(&mut self) {
+            CONSOLE_MUTES.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Turns the console log output back on for the rest of the process, whatever
+    /// [`ConsoleMute`]s are live.
+    pub fn force_console_on() {
+        CONSOLE_FORCED_ON.store(true, Ordering::Relaxed);
+    }
+
+    /// Returns whether console log output is currently enabled.
+    ///
+    /// Used as the console layer's per-event filter (see [`init`](super::init)): when it
+    /// returns `false` the event is rejected before it is rate-limited or formatted.
+    pub(crate) fn console_enabled() -> bool {
+        CONSOLE_FORCED_ON.load(Ordering::Relaxed) || CONSOLE_MUTES.load(Ordering::Relaxed) == 0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn console_mutes() -> usize {
+        CONSOLE_MUTES.load(Ordering::Relaxed)
+    }
 }
+pub(crate) use console_mute::console_enabled;
+#[cfg(test)]
+pub(crate) use console_mute::console_mutes;
+pub use console_mute::{force_console_on, ConsoleMute};
 
 pub fn init(color: bool, json: bool, levels: &str, internal_log_rate_limit: u64) {
     let fmt_filter = tracing_subscriber::filter::Targets::from_str(levels).expect(
@@ -132,8 +166,8 @@ pub fn init(color: bool, json: bool, levels: &str, internal_log_rate_limit: u64)
     // `internal_logs`. Both formats write to stderr (stdout is reserved for
     // pipeline output such as the `console` sink). The layer's filter is gated on
     // `console_enabled()`: while console logging is disabled events are rejected
-    // before they are rate-limited or formatted; see `set_console_enabled()`.
-    // Gate first, so a disabled console rejects on one atomic load before any target matching.
+    // before they are rate-limited or formatted; see `ConsoleMute`.
+    // Gate first, so a disabled console rejects on atomic loads before any target matching.
     let console_filter = gate(console_enabled).and(fmt_filter);
 
     if json {
@@ -493,7 +527,8 @@ mod tests {
     use vrl::value::Value;
 
     use super::{
-        console_enabled, gate, live_subscriptions, BroadcastLayer, SpanFields, TraceSubscription,
+        console_enabled, console_mute::console_mutes, gate, live_subscriptions, BroadcastLayer,
+        ConsoleMute, SpanFields, TraceSubscription,
     };
 
     /// Captures everything a fmt layer writes so tests can assert on it.
@@ -518,8 +553,8 @@ mod tests {
     }
 
     /// Defines a test-local on/off flag and the `fn() -> bool` that reads it. The tests below use
-    /// these instead of `CONSOLE_ENABLED`, which the `app` tests also write (so it can flip
-    /// mid-test under plain `cargo test`).
+    /// these instead of the real console switch, which other tests in the process can flip
+    /// (any component crash forces it on), so it could change mid-test.
     macro_rules! local_gate {
         ($flag:ident, $reader:ident) => {
             static $flag: AtomicBool = AtomicBool::new(true);
@@ -550,6 +585,27 @@ mod tests {
         );
         drop(stream);
         assert_eq!(live(), baseline);
+    }
+
+    /// Each `ConsoleMute` holds one count until dropped, so the console stays muted while any
+    /// `internal_logs` source with `disable_console_logs` is still running. Only the count is
+    /// checked: `console_enabled()` also reads the process-wide force-on flag, which a crash
+    /// in another test may have set. End to end behaviour is in `tests/integration/cli.rs`.
+    #[test]
+    fn console_mute_count_tracks_guard_lifetimes() {
+        let baseline = console_mutes();
+
+        let first = ConsoleMute::acquire();
+        let second = ConsoleMute::acquire();
+        assert_eq!(console_mutes(), baseline + 2);
+        drop(first);
+        assert_eq!(
+            console_mutes(),
+            baseline + 1,
+            "one source stopping must not unmute"
+        );
+        drop(second);
+        assert_eq!(console_mutes(), baseline);
     }
 
     /// The gate must only switch events off. A span rejected at creation stays invisible to

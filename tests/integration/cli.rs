@@ -235,130 +235,211 @@ fn validate(config: &str) -> i32 {
     output.status.code().unwrap()
 }
 
-/// A config that fails before the topology starts: the sink's input does not exist.
-const MISSING_INPUT: &str = r#"
-data_dir = "${VECTOR_DATA_DIR}"
+/// `demo_logs` and an `internal_logs` source with `disable_console_logs`, both to `blackhole`;
+/// `extra` is appended (more TOML).
+fn console_logs_config(disable_console_logs: bool, extra: &str) -> String {
+    format!(
+        r#"
+data_dir = "${{VECTOR_DATA_DIR}}"
 
 [sources.in]
     type = "demo_logs"
     format = "shuffle"
     lines = ["log"]
 
-[sinks.out]
-    inputs = ["missing"]
-    type = "blackhole"
-"#;
+[sources.internal]
+    type = "internal_logs"
+    disable_console_logs = {disable_console_logs}
 
-/// `vector` with `config`, the given extra arguments and environment, and no inherited
-/// `VECTOR_LOG_TO_CONSOLE`.
-fn vector_with_log_to_console(config: &str, args: &[&str], env: &[(&str, &str)]) -> Command {
+[sinks.out]
+    inputs = ["in", "internal"]
+    type = "blackhole"
+{extra}
+"#
+    )
+}
+
+/// `vector --config <config>` with piped output.
+fn vector_with_config(config: &str) -> Command {
     let mut cmd = Command::cargo_bin("vector").unwrap();
     cmd.arg("--config")
         .arg(create_file(config))
-        .args(args)
         .env("VECTOR_DATA_DIR", create_directory())
-        .env_remove("VECTOR_LOG_TO_CONSOLE")
-        .envs(env.iter().copied());
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
     cmd
 }
 
-/// `--log-to-console` only mutes once the topology has started, so an error that stops Vector
-/// during startup (which the `internal_logs` source never receives) still reaches the console.
-#[test]
-fn log_to_console_keeps_startup_errors_on_console() {
-    for mode in ["always", "never", "during-shutdown"] {
-        let output = vector_with_log_to_console(MISSING_INPUT, &["--log-to-console", mode], &[])
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
+const NOTICE: &str = "Console logging disabled while the `internal_logs` source is running.";
 
-        assert_eq!(
-            output.status.code(),
-            Some(exitcode::CONFIG),
-            "{mode}: {stderr}"
-        );
-        assert!(stderr.contains("Configuration error."), "{mode}: {stderr}");
-        assert!(
-            !stderr.contains("Console logging disabled"),
-            "{mode}: the topology never started, so nothing may be muted: {stderr}"
-        );
-    }
+/// The console is only muted while the `internal_logs` source runs, so an error that stops
+/// Vector before the topology starts (which `internal_logs` never receives) still shows.
+#[test]
+fn disable_console_logs_keeps_startup_errors_on_console() {
+    // The sink's input does not exist.
+    let config = console_logs_config(
+        true,
+        r#"
+[sinks.broken]
+    inputs = ["missing"]
+    type = "blackhole"
+"#,
+    );
+    let output = vector_with_config(&config).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert_eq!(output.status.code(), Some(exitcode::CONFIG), "{stderr}");
+    assert!(stderr.contains("Configuration error."), "{stderr}");
+    assert!(
+        !stderr.contains(NOTICE),
+        "the topology never started, so nothing may be muted: {stderr}"
+    );
 }
 
-/// What reaches the console once the topology is running: every mode logs startup; muting
-/// modes log one WARN notice and go quiet ("Signal received." is logged after startup);
-/// `during-shutdown` comes back for shutdown ("Vector has stopped."). Also covers the
-/// `VECTOR_LOG_TO_CONSOLE` env var and the flag winning over it. Nothing goes to stdout.
+/// While the topology runs the console is quiet after the WARN notice ("Signal received." is
+/// logged then), and it comes back once shutdown begins ("Vector has stopped."). Without the
+/// option nothing is muted. Nothing goes to stdout.
 #[cfg(unix)]
 #[test]
-fn log_to_console_mutes_after_startup_and_restores_at_shutdown() {
+fn disable_console_logs_mutes_while_running_and_restores_at_shutdown() {
     use nix::{
         sys::signal::{kill, Signal},
         unistd::Pid,
     };
-    use std::{process::Stdio, thread::sleep, time::Duration};
+    use std::{thread::sleep, time::Duration};
 
-    // (label, args, env, effective mode)
-    let cases: [(&str, &[&str], &[(&str, &str)], &str); 5] = [
-        ("default", &[], &[], "always"),
-        ("flag never", &["--log-to-console", "never"], &[], "never"),
-        (
-            "flag during-shutdown",
-            &["--log-to-console", "during-shutdown"],
-            &[],
-            "during-shutdown",
-        ),
-        (
-            "env never",
-            &[],
-            &[("VECTOR_LOG_TO_CONSOLE", "never")],
-            "never",
-        ),
-        (
-            "flag always over env never",
-            &["--log-to-console", "always"],
-            &[("VECTOR_LOG_TO_CONSOLE", "never")],
-            "always",
-        ),
-    ];
-
-    // Run every case at once so the test waits for startup only once.
-    let children: Vec<_> = cases
-        .iter()
-        .map(|(_, args, env, _)| {
-            vector_with_log_to_console(DEMO_TO_BLACKHOLE, args, env)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
+    // Run both cases at once so the test waits for startup only once.
+    let children: Vec<_> = [false, true]
+        .into_iter()
+        .map(|disable| {
+            let child = vector_with_config(&console_logs_config(disable, ""))
                 .spawn()
-                .unwrap()
+                .unwrap();
+            (disable, child)
         })
         .collect();
     sleep(Duration::from_secs(2));
-    for child in &children {
+    for (_, child) in &children {
         kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM).unwrap();
     }
 
-    for ((label, _, _, mode), child) in cases.iter().zip(children) {
+    for (disable, child) in children {
         let output = child.wait_with_output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let case = format!("{label}: {stderr}");
-        let muted = *mode != "always";
+        let case = format!("disable_console_logs = {disable}: {stderr}");
 
         assert!(output.status.success(), "{case}");
-        assert!(stderr.contains("Vector has started."), "{case}");
-        assert_eq!(
-            stderr.contains(&format!(
-                "Console logging disabled. Configure an `internal_logs` source to capture these logs. log_to_console=\"{mode}\""
-            )),
-            muted,
-            "{case}"
-        );
-        assert_eq!(stderr.contains("Signal received."), !muted, "{case}");
-        assert_eq!(
-            stderr.contains("Vector has stopped."),
-            *mode != "never",
-            "{case}"
-        );
+        assert_eq!(stderr.contains(NOTICE), disable, "{case}");
+        assert_eq!(stderr.contains("Signal received."), !disable, "{case}");
+        assert!(stderr.contains("Vector has stopped."), "{case}");
         assert_no_log_lines(output.stdout);
     }
+}
+
+/// A component crash turns the console back on before its error is logged, so the line naming
+/// the component stays visible even if the crash broke the pipeline shipping internal logs.
+/// The crash is a TCP `socket` source whose port the test already holds.
+#[test]
+fn disable_console_logs_shows_component_crash() {
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = held.local_addr().unwrap();
+    let config = console_logs_config(
+        true,
+        &format!(
+            r#"
+[sources.crashing]
+    type = "socket"
+    mode = "tcp"
+    address = "{address}"
+
+[sinks.crashing_out]
+    inputs = ["crashing"]
+    type = "blackhole"
+"#
+        ),
+    );
+
+    let output = vector_with_config(&config).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    let notice = stderr.find(NOTICE);
+    let crash = stderr.find("An error occurred that Vector couldn't handle");
+    assert!(crash.is_some(), "{stderr}");
+    assert!(
+        notice.is_some_and(|notice| notice < crash.unwrap()),
+        "the console must have been muted when the component crashed: {stderr}"
+    );
+    assert!(stderr.contains("Vector has stopped."), "{stderr}");
+    drop(held);
+}
+
+/// With `drain_timeout` set, the `internal_logs` source still sends what is queued once shutdown
+/// begins. A component that crashes right after startup triggers shutdown before the source has
+/// caught up, so without the drain its error can be lost: muted on the console and never shipped.
+/// Internal logs go through a `socket` sink to a TCP listener held by the test.
+#[test]
+fn drain_timeout_ships_crash_reason_from_right_after_startup() {
+    use std::{io::Read, net::TcpListener, sync::mpsc, thread, time::Duration};
+
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    let crash_address = held.local_addr().unwrap();
+    let collector = TcpListener::bind("127.0.0.1:0").unwrap();
+    let collector_address = collector.local_addr().unwrap();
+
+    // Sends what each sink connection delivered once the sink closes it.
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for connection in collector.incoming() {
+            let mut received = String::new();
+            if connection.unwrap().read_to_string(&mut received).is_ok() {
+                let _ = tx.send(received);
+            }
+        }
+    });
+
+    let config = format!(
+        r#"
+data_dir = "${{VECTOR_DATA_DIR}}"
+
+[sources.internal]
+    type = "internal_logs"
+    disable_console_logs = true
+    drain_timeout = 5
+
+[sources.crashing]
+    type = "socket"
+    mode = "tcp"
+    address = "{crash_address}"
+
+[sinks.internal_out]
+    inputs = ["internal"]
+    type = "socket"
+    mode = "tcp"
+    address = "{collector_address}"
+    encoding.codec = "json"
+    healthcheck.enabled = false
+
+[sinks.crashing_out]
+    inputs = ["crashing"]
+    type = "blackhole"
+"#
+    );
+
+    let output = vector_with_config(&config).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("An error occurred that Vector couldn't handle"),
+        "the source must have crashed: {stderr}"
+    );
+
+    let mut shipped = String::new();
+    while let Ok(received) = rx.recv_timeout(Duration::from_secs(2)) {
+        shipped.push_str(&received);
+    }
+    assert!(
+        shipped.contains("Error binding socket."),
+        "the crash reason must be shipped by internal_logs: {shipped}\nconsole: {stderr}"
+    );
+    assert!(shipped.contains("Vector has stopped."), "{shipped}");
+    drop(held);
 }
