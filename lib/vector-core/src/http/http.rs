@@ -8,7 +8,10 @@ use http::{
 use hyper::{
     body::{Body, HttpBody},
     client,
-    client::{Client, HttpConnector},
+    client::{
+        connect::dns::{GaiResolver, Name},
+        Client, HttpConnector,
+    },
 };
 use hyper_openssl::HttpsConnector;
 use hyper_proxy::ProxyConnector;
@@ -117,12 +120,12 @@ impl AuthError {
 }
 
 pub type HttpClientFuture = <HttpClient as Service<http::Request<Body>>>::Future;
-type HttpProxyConnector = ProxyConnector<HttpsConnector<HttpConnector>>;
+type HttpProxyConnector<R = GaiResolver> = ProxyConnector<HttpsConnector<HttpConnector<R>>>;
 
-pub struct HttpClient<B = Body> {
-    client: Client<HttpProxyConnector, B>,
+pub struct HttpClient<B = Body, R = GaiResolver> {
+    client: Client<HttpProxyConnector<R>, B>,
     user_agent: HeaderValue,
-    proxy_connector: HttpProxyConnector,
+    proxy_connector: HttpProxyConnector<R>,
 }
 
 impl<B> HttpClient<B>
@@ -146,16 +149,52 @@ where
         app_info: &vector_common::AppInfo,
     ) -> Result<HttpClient<B>, HttpError> {
         let proxy_connector = build_proxy_connector(tls_settings.into(), proxy_config)?;
+        Ok(HttpClient::from_connector(proxy_connector, client_builder, app_info))
+    }
+}
+
+impl<B, R> HttpClient<B, R>
+where
+    B: fmt::Debug + HttpBody + Send + 'static,
+    B::Data: Send,
+    B::Error: Into<crate::Error>,
+    R: Service<
+        Name,
+        Response: Iterator<Item = SocketAddr>,
+        Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+        Future: Send,
+    > + Clone
+    + Send
+    + Sync
+    + 'static,
+{
+    /// Builds a client that resolves host names through `resolver` instead of the system resolver.
+    pub fn new_with_resolver(
+        tls_settings: impl Into<MaybeTlsSettings>,
+        proxy_config: &ProxyConfig,
+        app_info: &vector_common::AppInfo,
+        resolver: R,
+    ) -> Result<HttpClient<B, R>, HttpError> {
+        let proxy_connector =
+            build_proxy_connector_with_resolver(tls_settings.into(), proxy_config, resolver)?;
+        Ok(HttpClient::from_connector(proxy_connector, &mut Client::builder(), app_info))
+    }
+
+    fn from_connector(
+        proxy_connector: HttpProxyConnector<R>,
+        client_builder: &mut client::Builder,
+        app_info: &vector_common::AppInfo,
+    ) -> HttpClient<B, R> {
         let client = client_builder.build(proxy_connector.clone());
 
         let user_agent = HeaderValue::from_str(&format!("{}/{}", app_info.name, app_info.version))
             .expect("Invalid header value for user-agent!");
 
-        Ok(HttpClient {
+        HttpClient {
             client,
             user_agent,
             proxy_connector,
-        })
+        }
     }
 
     pub fn send(
@@ -220,11 +259,30 @@ pub fn build_proxy_connector(
     tls_settings: MaybeTlsSettings,
     proxy_config: &ProxyConfig,
 ) -> Result<ProxyConnector<HttpsConnector<HttpConnector>>, HttpError> {
+    build_proxy_connector_with_resolver(tls_settings, proxy_config, GaiResolver::new())
+}
+
+fn build_proxy_connector_with_resolver<R>(
+    tls_settings: MaybeTlsSettings,
+    proxy_config: &ProxyConfig,
+    resolver: R,
+) -> Result<ProxyConnector<HttpsConnector<HttpConnector<R>>>, HttpError>
+where
+    R: Service<
+        Name,
+        Response: Iterator<Item = SocketAddr>,
+        Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+        Future: Send,
+    > + Clone
+    + Send
+    + Sync
+    + 'static,
+{
     // Create dedicated TLS connector for the proxied connection with user TLS settings.
     let tls = tls_connector_builder(&tls_settings)
         .context(BuildTlsConnectorSnafu)?
         .build();
-    let https = build_tls_connector(tls_settings)?;
+    let https = build_tls_connector_with_resolver(tls_settings, resolver)?;
     let mut proxy = ProxyConnector::new(https).unwrap();
     // Make proxy connector aware of user TLS settings by setting the TLS connector:
     // https://github.com/vectordotdev/vector/issues/13683
@@ -238,7 +296,25 @@ pub fn build_proxy_connector(
 pub fn build_tls_connector(
     tls_settings: MaybeTlsSettings,
 ) -> Result<HttpsConnector<HttpConnector>, HttpError> {
-    let mut http = HttpConnector::new();
+    build_tls_connector_with_resolver(tls_settings, GaiResolver::new())
+}
+
+fn build_tls_connector_with_resolver<R>(
+    tls_settings: MaybeTlsSettings,
+    resolver: R,
+) -> Result<HttpsConnector<HttpConnector<R>>, HttpError>
+where
+    R: Service<
+        Name,
+        Response: Iterator<Item = SocketAddr>,
+        Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+        Future: Send,
+    > + Clone
+    + Send
+    + Sync
+    + 'static,
+{
+    let mut http = HttpConnector::new_with_resolver(resolver);
     http.enforce_http(false);
 
     let tls = tls_connector_builder(&tls_settings).context(BuildTlsConnectorSnafu)?;
@@ -271,11 +347,20 @@ fn default_request_headers<B>(request: &mut Request<B>, user_agent: &HeaderValue
     }
 }
 
-impl<B> Service<Request<B>> for HttpClient<B>
+impl<B, R> Service<Request<B>> for HttpClient<B, R>
 where
     B: fmt::Debug + HttpBody + Send + 'static,
     B::Data: Send,
     B::Error: Into<crate::Error> + Send,
+    R: Service<
+        Name,
+        Response: Iterator<Item = SocketAddr>,
+        Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+        Future: Send,
+    > + Clone
+    + Send
+    + Sync
+    + 'static,
 {
     type Response = http::Response<Body>;
     type Error = HttpError;
@@ -290,7 +375,7 @@ where
     }
 }
 
-impl<B> Clone for HttpClient<B> {
+impl<B, R: Clone> Clone for HttpClient<B, R> {
     fn clone(&self) -> Self {
         Self {
             client: self.client.clone(),
@@ -300,7 +385,7 @@ impl<B> Clone for HttpClient<B> {
     }
 }
 
-impl<B> fmt::Debug for HttpClient<B> {
+impl<B, R> fmt::Debug for HttpClient<B, R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HttpClient")
             .field("client", &self.client)
