@@ -1,5 +1,11 @@
 use chrono::Utc;
-use futures::{stream, StreamExt};
+use std::{
+    task::Poll,
+    time::{Duration, Instant},
+};
+
+use futures::{stream, Stream, StreamExt};
+use serde_with::serde_as;
 use vector_lib::codecs::BytesDeserializerConfig;
 use vector_lib::config::log_schema;
 use vector_lib::configurable::configurable_component;
@@ -16,11 +22,12 @@ use crate::{
     event::{EstimatedJsonEncodedSizeOf, Event},
     internal_events::{InternalLogsBytesReceived, InternalLogsEventsReceived, StreamClosedError},
     shutdown::ShutdownSignal,
-    trace::TraceSubscription,
+    trace::{ConsoleMute, TraceSubscription},
     SourceSender,
 };
 
 /// Configuration for the `internal_logs` source.
+#[serde_as]
 #[configurable_component(source(
     "internal_logs",
     "Expose internal log messages emitted by the running Vector instance."
@@ -49,6 +56,34 @@ pub struct InternalLogsConfig {
     #[configurable(metadata(docs::hidden))]
     #[serde(default)]
     log_namespace: Option<bool>,
+
+    /// Stops Vector writing its own logs to the console while this source is running.
+    ///
+    /// Use this when this source already ships Vector's logs, so they aren't shipped twice.
+    /// It affects the whole process, not just this source. The console stays on until the
+    /// topology has started, so configuration and startup errors are still shown, and comes
+    /// back on when this source stops: at shutdown, when a reload removes it, or if it fails.
+    ///
+    /// Logs written while the console is muted reach only this source. Keep `drain_timeout`
+    /// above `0`, so the logs from just before shutdown (such as "Vector has stopped." or the
+    /// error from a component that crashed) are still sent.
+    #[serde(default)]
+    disable_console_logs: bool,
+
+    /// How long, in seconds, this source keeps sending the logs already waiting in its queue
+    /// once Vector starts shutting down.
+    ///
+    /// Sending stops as soon as the queue is empty, so this is only an upper bound. It keeps logs
+    /// from just before shutdown, such as "Vector has stopped." or the error from a component that
+    /// crashed right after startup. Set to `0` to stop at once and drop any queued logs.
+    #[serde(default = "default_drain_timeout")]
+    #[serde_as(as = "serde_with::DurationSecondsWithFrac<f64>")]
+    #[configurable(metadata(docs::examples = 5.0, docs::examples = 0.5))]
+    drain_timeout: Duration,
+}
+
+const fn default_drain_timeout() -> Duration {
+    Duration::from_millis(500)
 }
 
 fn default_pid_key() -> OptionalValuePath {
@@ -63,6 +98,8 @@ impl Default for InternalLogsConfig {
             host_key: None,
             pid_key: default_pid_key(),
             log_namespace: None,
+            disable_console_logs: false,
+            drain_timeout: default_drain_timeout(),
         }
     }
 }
@@ -122,6 +159,8 @@ impl SourceConfig for InternalLogsConfig {
             cx.out,
             cx.shutdown,
             log_namespace,
+            self.disable_console_logs,
+            self.drain_timeout,
         )))
     }
 
@@ -147,16 +186,27 @@ async fn run(
     mut out: SourceSender,
     shutdown: ShutdownSignal,
     log_namespace: LogNamespace,
+    disable_console_logs: bool,
+    drain_timeout: Duration,
 ) -> Result<(), ()> {
+    // Logged before muting, so the console says where its logs went. Dropped when this
+    // source stops (shutdown, reload or panic), which unmutes the console.
+    let _console_mute = disable_console_logs.then(|| {
+        warn!(message = "Console logging disabled while the `internal_logs` source is running.");
+        ConsoleMute::acquire()
+    });
+
     let hostname = crate::get_hostname();
     let pid = std::process::id();
 
     // Chain any log events that were captured during early buffering to the front,
     // and then continue with the normal stream of internal log events.
     let buffered_events = subscription.buffered_events().await;
-    let mut rx = stream::iter(buffered_events.into_iter().flatten())
-        .chain(subscription.into_stream())
-        .take_until(shutdown);
+    let mut rx = until_shutdown_then_drain(
+        stream::iter(buffered_events.into_iter().flatten()).chain(subscription.into_stream()),
+        shutdown,
+        drain_timeout,
+    );
 
     // Note: This loop, or anything called within it, MUST NOT generate
     // any logs that don't break the loop, as that could cause an
@@ -208,6 +258,38 @@ async fn run(
     Ok(())
 }
 
+/// Like `take_until(shutdown)`, except that once shutdown is signaled it still yields the events
+/// already queued, for up to `drain_timeout`, before ending. Otherwise logs from just before
+/// shutdown are dropped, such as the reason a component crashed right after startup, which can be
+/// queued here before this source has caught up.
+fn until_shutdown_then_drain<S: Stream + Unpin>(
+    stream: S,
+    shutdown: ShutdownSignal,
+    drain_timeout: Duration,
+) -> impl Stream<Item = S::Item> {
+    let mut rx = Box::pin(stream.take_until(shutdown));
+    let mut drain_until = None;
+    stream::poll_fn(move |cx| {
+        if !rx.is_stopped() {
+            match rx.as_mut().poll_next(cx) {
+                // Shutdown was signaled: drain below.
+                Poll::Ready(None) if rx.is_stopped() => {}
+                other => return other,
+            }
+        }
+        // Includes the time spent sending each event downstream.
+        let drain_until = *drain_until.get_or_insert_with(|| Instant::now() + drain_timeout);
+        if Instant::now() >= drain_until {
+            return Poll::Ready(None);
+        }
+        // Only what is ready now: `Pending` means the queue is empty, so end the stream.
+        match rx.as_mut().get_pin_mut().poll_next(cx) {
+            Poll::Pending => Poll::Ready(None),
+            ready => ready,
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use futures::Stream;
@@ -229,6 +311,115 @@ mod tests {
     #[test]
     fn generates_config() {
         crate::test_util::test_generate_config::<InternalLogsConfig>();
+    }
+
+    /// The console is left alone by default, and queued logs are drained for half a second.
+    #[test]
+    fn console_and_drain_options_defaults_and_parse() {
+        let config: InternalLogsConfig = toml::from_str("").unwrap();
+        assert!(!config.disable_console_logs);
+        assert_eq!(config.drain_timeout, Duration::from_millis(500));
+
+        let config: InternalLogsConfig =
+            toml::from_str("disable_console_logs = true\ndrain_timeout = 0").unwrap();
+        assert!(config.disable_console_logs);
+        assert_eq!(config.drain_timeout, Duration::ZERO);
+    }
+
+    /// The source holds a console mute while it runs, only with `disable_console_logs`, and
+    /// releases it when it stops (here dropped, as on shutdown, reload or panic). Counted against
+    /// a baseline since other tests in the process may hold mutes.
+    #[tokio::test]
+    async fn mutes_console_only_while_running_with_disable_console_logs() {
+        for disable_console_logs in [false, true] {
+            let baseline = trace::console_mutes();
+            let (out, _rx) = SourceSender::new_test();
+            let mut source = Box::pin(run(
+                None,
+                None,
+                TraceSubscription::subscribe(),
+                out,
+                ShutdownSignal::noop(),
+                LogNamespace::Legacy,
+                disable_console_logs,
+                Duration::ZERO,
+            ));
+            // Runs until it waits for the early buffer, past where the mute is taken.
+            assert!(futures::poll!(source.as_mut()).is_pending());
+            assert_eq!(
+                trace::console_mutes(),
+                baseline + usize::from(disable_console_logs),
+                "disable_console_logs = {disable_console_logs}"
+            );
+            drop(source);
+            assert_eq!(trace::console_mutes(), baseline);
+        }
+    }
+
+    /// Before shutdown everything passes through, and the stream ends with its input.
+    #[tokio::test]
+    async fn passes_events_through_until_input_ends() {
+        let read: Vec<_> = until_shutdown_then_drain(
+            stream::iter([0, 1, 2]),
+            ShutdownSignal::noop(),
+            Duration::from_secs(5),
+        )
+        .collect()
+        .await;
+        assert_eq!(read, [0, 1, 2]);
+    }
+
+    /// Events already queued when shutdown is signaled are still read, so logs from just before
+    /// shutdown (such as a component's crash reason right after startup) are not dropped. A plain
+    /// `take_until(shutdown)` yields none of them, since it checks the shutdown signal first.
+    #[tokio::test]
+    async fn reads_queued_events_after_shutdown() {
+        let (trigger, shutdown, _tripwire) = ShutdownSignal::new_wired();
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        for i in 0..3 {
+            tx.unbounded_send(i).unwrap();
+        }
+        trigger.cancel();
+
+        // `tx` is still alive, so the stream ends only because the queue is empty.
+        let read: Vec<_> = until_shutdown_then_drain(rx, shutdown, Duration::from_secs(5))
+            .collect()
+            .await;
+        assert_eq!(read, [0, 1, 2]);
+        drop(tx);
+    }
+
+    /// A zero `drain_timeout` stops at shutdown, dropping what is queued.
+    #[tokio::test]
+    async fn zero_drain_timeout_reads_nothing_after_shutdown() {
+        let (trigger, shutdown, _tripwire) = ShutdownSignal::new_wired();
+        trigger.cancel();
+
+        let read = until_shutdown_then_drain(stream::repeat(0), shutdown, Duration::ZERO)
+            .count()
+            .await;
+        assert_eq!(read, 0);
+    }
+
+    /// A component that keeps logging cannot hold shutdown open: draining stops at the timeout.
+    #[tokio::test]
+    async fn shutdown_drain_stops_at_timeout() {
+        let (trigger, shutdown, _tripwire) = ShutdownSignal::new_wired();
+        trigger.cancel();
+        let drain_timeout = Duration::from_millis(50);
+
+        let start = Instant::now();
+        let read = until_shutdown_then_drain(stream::repeat(0), shutdown, drain_timeout)
+            .count()
+            .await;
+        let elapsed = start.elapsed();
+        assert!(read > 0);
+        assert!(elapsed >= drain_timeout, "stopped early: {elapsed:?}");
+        // Loose bound, so a slow machine cannot make this flaky.
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "did not stop: {elapsed:?}"
+        );
     }
 
     // This test is fairly overloaded with different cases.
