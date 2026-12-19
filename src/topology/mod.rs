@@ -67,9 +67,6 @@ async fn handle_errors(
         .map_err(|_| TaskError::Panicked)
         .and_then(|res| res)
         .map_err(|e| {
-            // Shown even if `internal_logs.disable_console_logs` muted the console: the crash
-            // may have broken the pipeline shipping internal logs, and Vector shuts down next.
-            crate::trace::force_console_on();
             error!("An error occurred that Vector couldn't handle: {}.", e);
             _ = abort_tx.send(error(e.to_string()));
             e

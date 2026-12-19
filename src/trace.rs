@@ -73,15 +73,11 @@ fn metrics_layer_enabled() -> bool {
 }
 
 mod console_mute {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// Number of live [`ConsoleMute`]s, one per running `internal_logs` source with
     /// `disable_console_logs` set.
     static CONSOLE_MUTES: AtomicUsize = AtomicUsize::new(0);
-
-    /// Set once Vector is shutting down or a component has crashed; overrides any mute
-    /// so the logs needed to debug that stay on the console.
-    static CONSOLE_FORCED_ON: AtomicBool = AtomicBool::new(false);
 
     /// Mutes the console log output for as long as it lives. Does not affect the
     /// `internal_logs` source.
@@ -103,18 +99,13 @@ mod console_mute {
         }
     }
 
-    /// Turns the console log output back on for the rest of the process, whatever
-    /// [`ConsoleMute`]s are live.
-    pub fn force_console_on() {
-        CONSOLE_FORCED_ON.store(true, Ordering::Relaxed);
-    }
-
-    /// Returns whether console log output is currently enabled.
+    /// Returns whether console log output is currently enabled: it is unless a
+    /// [`ConsoleMute`] is live.
     ///
     /// Used as the console layer's per-event filter (see [`init`](super::init)): when it
     /// returns `false` the event is rejected before it is rate-limited or formatted.
     pub(crate) fn console_enabled() -> bool {
-        CONSOLE_FORCED_ON.load(Ordering::Relaxed) || CONSOLE_MUTES.load(Ordering::Relaxed) == 0
+        CONSOLE_MUTES.load(Ordering::Relaxed) == 0
     }
 
     #[cfg(test)]
@@ -125,7 +116,7 @@ mod console_mute {
 pub(crate) use console_mute::console_enabled;
 #[cfg(test)]
 pub(crate) use console_mute::console_mutes;
-pub use console_mute::{force_console_on, ConsoleMute};
+pub use console_mute::ConsoleMute;
 
 pub fn init(color: bool, json: bool, levels: &str, internal_log_rate_limit: u64) {
     let fmt_filter = tracing_subscriber::filter::Targets::from_str(levels).expect(
@@ -554,7 +545,7 @@ mod tests {
 
     /// Defines a test-local on/off flag and the `fn() -> bool` that reads it. The tests below use
     /// these instead of the real console switch, which other tests in the process can flip
-    /// (any component crash forces it on), so it could change mid-test.
+    /// (any `ConsoleMute` they hold mutes it), so it could change mid-test.
     macro_rules! local_gate {
         ($flag:ident, $reader:ident) => {
             static $flag: AtomicBool = AtomicBool::new(true);
@@ -588,9 +579,9 @@ mod tests {
     }
 
     /// Each `ConsoleMute` holds one count until dropped, so the console stays muted while any
-    /// `internal_logs` source with `disable_console_logs` is still running. Only the count is
-    /// checked: `console_enabled()` also reads the process-wide force-on flag, which a crash
-    /// in another test may have set. End to end behaviour is in `tests/integration/cli.rs`.
+    /// `internal_logs` source with `disable_console_logs` is still running. Counted against a
+    /// baseline, and the console only checked while a mute is held, since other tests in the
+    /// process may hold mutes. End to end behaviour is in `tests/integration/cli.rs`.
     #[test]
     fn console_mute_count_tracks_guard_lifetimes() {
         let baseline = console_mutes();
@@ -598,6 +589,7 @@ mod tests {
         let first = ConsoleMute::acquire();
         let second = ConsoleMute::acquire();
         assert_eq!(console_mutes(), baseline + 2);
+        assert!(!console_enabled(), "a live mute must mute the console");
         drop(first);
         assert_eq!(
             console_mutes(),

@@ -62,16 +62,20 @@ pub struct InternalLogsConfig {
     /// Use this when this source already ships Vector's logs, so they aren't shipped twice.
     /// It affects the whole process, not just this source. The console stays on until the
     /// topology has started, so configuration and startup errors are still shown, and comes
-    /// back on when Vector shuts down or a component crashes.
+    /// back on when this source stops: at shutdown, when a reload removes it, or if it fails.
+    ///
+    /// Logs written while the console is muted reach only this source. Keep `drain_timeout`
+    /// above `0`, so the logs from just before shutdown (such as "Vector has stopped." or the
+    /// error from a component that crashed) are still sent.
     #[serde(default)]
     disable_console_logs: bool,
 
     /// How long, in seconds, this source keeps sending the logs already waiting in its queue
     /// once Vector starts shutting down.
     ///
-    /// Sending stops as soon as the queue is empty, so this is only an upper bound. Setting it keeps
-    /// logs from just before shutdown, such as the error from a component that crashed right after
-    /// startup. The default, `0`, stops at once and drops any queued logs.
+    /// Sending stops as soon as the queue is empty, so this is only an upper bound. It keeps logs
+    /// from just before shutdown, such as "Vector has stopped." or the error from a component that
+    /// crashed right after startup. Set to `0` to stop at once and drop any queued logs.
     #[serde(default = "default_drain_timeout")]
     #[serde_as(as = "serde_with::DurationSecondsWithFrac<f64>")]
     #[configurable(metadata(docs::examples = 5.0, docs::examples = 0.5))]
@@ -79,7 +83,7 @@ pub struct InternalLogsConfig {
 }
 
 const fn default_drain_timeout() -> Duration {
-    Duration::ZERO
+    Duration::from_millis(500)
 }
 
 fn default_pid_key() -> OptionalValuePath {
@@ -309,17 +313,17 @@ mod tests {
         crate::test_util::test_generate_config::<InternalLogsConfig>();
     }
 
-    /// Both options are off by default, so the source behaves as before unless they are set.
+    /// The console is left alone by default, and queued logs are drained for half a second.
     #[test]
-    fn console_and_drain_options_default_off_and_parse() {
+    fn console_and_drain_options_defaults_and_parse() {
         let config: InternalLogsConfig = toml::from_str("").unwrap();
         assert!(!config.disable_console_logs);
-        assert_eq!(config.drain_timeout, Duration::ZERO);
+        assert_eq!(config.drain_timeout, Duration::from_millis(500));
 
         let config: InternalLogsConfig =
-            toml::from_str("disable_console_logs = true\ndrain_timeout = 0.5").unwrap();
+            toml::from_str("disable_console_logs = true\ndrain_timeout = 0").unwrap();
         assert!(config.disable_console_logs);
-        assert_eq!(config.drain_timeout, Duration::from_millis(500));
+        assert_eq!(config.drain_timeout, Duration::ZERO);
     }
 
     /// The source holds a console mute while it runs, only with `disable_console_logs`, and

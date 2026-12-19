@@ -428,9 +428,6 @@ impl FinishedApplication {
             internal_topologies,
         } = self;
 
-        // Console logs muted by `internal_logs.disable_console_logs` come back for shutdown.
-        trace::force_console_on();
-
         // At this point, we'll have the only reference to the shared topology controller and can
         // safely remove it from the wrapper to shut down the topology.
         let topology_controller = topology_controller
