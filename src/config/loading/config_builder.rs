@@ -29,6 +29,12 @@ impl ConfigBuilderLoader {
         secrets: HashMap<String, String>,
         interpolation: ConfigInterpolation,
     ) -> Self {
+        // Secret values are spliced into the text before env interpolation runs on the parsed
+        // config, so a `$` in one is escaped to keep it from being read as a variable reference.
+        let secrets = secrets
+            .into_iter()
+            .map(|(key, value)| (key, value.replace('$', "$$")))
+            .collect();
         Self {
             builder: ConfigBuilder::default(),
             secrets: Some(secrets),
@@ -38,15 +44,19 @@ impl ConfigBuilderLoader {
 }
 
 impl Process for ConfigBuilderLoader {
-    /// Prepares input for a `ConfigBuilder` by interpolating environment variables.
+    /// Prepares input for a `ConfigBuilder` by interpolating secrets.
     fn prepare<R: Read>(&mut self, input: R) -> Result<String, Vec<String>> {
-        let prepared_input = prepare_input(input, self.interpolation)?;
+        let prepared_input = prepare_input(input)?;
         let prepared_input = self
             .secrets
             .as_ref()
             .map(|s| secret::interpolate(&prepared_input, s))
             .unwrap_or(Ok(prepared_input))?;
         Ok(prepared_input)
+    }
+
+    fn interpolate_env(&self, table: Table) -> Result<Table, Vec<String>> {
+        self.interpolation.apply(table)
     }
 
     /// Merge a TOML `Table` with a `ConfigBuilder`. Component types extend specific keys.

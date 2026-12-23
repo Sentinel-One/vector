@@ -56,14 +56,20 @@ pub(super) mod process {
         /// environment variables or perform some other pre-processing on the input.
         fn prepare<R: Read>(&mut self, input: R) -> Result<String, Vec<String>>;
 
-        /// Calls into the `prepare` method, and deserializes a `Read` to a `T`.
-        fn load<R: std::io::Read, T>(&mut self, input: R, format: Format) -> Result<T, Vec<String>>
-        where
-            T: serde::de::DeserializeOwned,
-        {
+        /// Applies environment variable interpolation to a parsed file. Required, so that each
+        /// loader decides explicitly whether its output is interpolated.
+        fn interpolate_env(&self, table: Table) -> Result<Table, Vec<String>>;
+
+        /// Calls into the `prepare` method, deserializes a `Read` to a `Table` and interpolates
+        /// environment variables into it.
+        fn load<R: std::io::Read>(
+            &mut self,
+            input: R,
+            format: Format,
+        ) -> Result<Table, Vec<String>> {
             let value = self.prepare(input)?;
 
-            format::deserialize(&value, format)
+            self.interpolate_env(format::deserialize(&value, format)?)
         }
 
         /// Helper method used by other methods to recursively handle file/dir loading, merging

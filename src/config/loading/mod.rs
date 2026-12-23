@@ -293,16 +293,13 @@ fn load_from_inputs(
     }
 }
 
-pub fn prepare_input<R: std::io::Read>(
-    mut input: R,
-    interpolation: ConfigInterpolation,
-) -> Result<String, Vec<String>> {
+pub fn prepare_input<R: std::io::Read>(mut input: R) -> Result<String, Vec<String>> {
     let mut source_string = String::new();
     input
         .read_to_string(&mut source_string)
         .map_err(|e| vec![e.to_string()])?;
 
-    interpolation.apply(&source_string)
+    Ok(source_string)
 }
 
 pub fn load<R: std::io::Read, T>(
@@ -313,9 +310,11 @@ pub fn load<R: std::io::Read, T>(
 where
     T: serde::de::DeserializeOwned,
 {
-    let with_vars = prepare_input(input, interpolation)?;
+    let table = interpolation.apply(format::deserialize(&prepare_input(input)?, format)?)?;
 
-    format::deserialize(&with_vars, format)
+    toml::Value::Table(table)
+        .try_into()
+        .map_err(|error| vec![error.to_string()])
 }
 
 #[cfg(not(windows))]

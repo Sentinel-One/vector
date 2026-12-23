@@ -92,10 +92,15 @@ impl SecretBackendLoader {
 
 impl Process for SecretBackendLoader {
     fn prepare<R: Read>(&mut self, input: R) -> Result<String, Vec<String>> {
-        let config_string = prepare_input(input, self.interpolation)?;
-        // Collect secret placeholders just after env var processing
+        let config_string = prepare_input(input)?;
+        // Collect secret placeholders from the config text, before env var processing, so an
+        // environment value cannot add one.
         collect_secret_keys(&config_string, &mut self.secret_keys);
         Ok(config_string)
+    }
+
+    fn interpolate_env(&self, table: Table) -> Result<Table, Vec<String>> {
+        self.interpolation.apply(table)
     }
 
     fn merge(&mut self, table: Table, _: Option<ComponentHint>) -> Result<(), Vec<String>> {
