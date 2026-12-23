@@ -14,7 +14,7 @@ use vector_lib::config::ComponentKey;
 use crate::{
     config::{
         loading::{deserialize_table, prepare_input, process::Process, ComponentHint, Loader},
-        SecretBackend,
+        ConfigInterpolation, SecretBackend,
     },
     secrets::SecretBackends,
     signal,
@@ -42,13 +42,16 @@ pub(crate) struct SecretBackendOuter {
 pub struct SecretBackendLoader {
     backends: IndexMap<ComponentKey, SecretBackends>,
     pub(crate) secret_keys: HashMap<String, HashSet<String>>,
+    #[serde(skip)]
+    interpolation: ConfigInterpolation,
 }
 
 impl SecretBackendLoader {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(interpolation: ConfigInterpolation) -> Self {
         Self {
             backends: IndexMap::new(),
             secret_keys: HashMap::new(),
+            interpolation,
         }
     }
 
@@ -89,7 +92,7 @@ impl SecretBackendLoader {
 
 impl Process for SecretBackendLoader {
     fn prepare<R: Read>(&mut self, input: R) -> Result<String, Vec<String>> {
-        let config_string = prepare_input(input)?;
+        let config_string = prepare_input(input, self.interpolation)?;
         // Collect secret placeholders just after env var processing
         collect_secret_keys(&config_string, &mut self.secret_keys);
         Ok(config_string)

@@ -39,6 +39,12 @@ pub struct Opts {
         value_delimiter(',')
     )]
     pub config_dirs: Vec<PathBuf>,
+
+    /// Interpolate environment variables (`$VAR`, `${VAR}`) into config, as
+    /// `--enable-interpolation` does for a running Vector. Without it, config that references an
+    /// environment variable fails to load.
+    #[arg(long)]
+    pub enable_interpolation: bool,
 }
 
 impl Opts {
@@ -72,7 +78,13 @@ pub async fn cmd(opts: &Opts, signal_handler: &mut signal::SignalHandler) -> exi
     {
         println!("Running tests");
     }
-    match config::build_unit_tests_main(&paths, signal_handler).await {
+    match config::build_unit_tests_main(
+        &paths,
+        config::ConfigInterpolation::from_flag(opts.enable_interpolation),
+        signal_handler,
+    )
+    .await
+    {
         Ok(tests) => {
             if tests.is_empty() {
                 #[allow(clippy::print_stdout)]

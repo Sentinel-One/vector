@@ -20,7 +20,8 @@ pub use source::*;
 use vector_lib::configurable::NamedComponent;
 
 use super::{
-    builder::ConfigBuilder, format, validation, vars, Config, ConfigPath, Format, FormatHint,
+    builder::ConfigBuilder, format, validation, Config, ConfigInterpolation, ConfigPath, Format,
+    FormatHint,
 };
 use crate::{config::{LocalAccess, ProviderConfig}, signal};
 
@@ -119,8 +120,11 @@ pub fn process_paths(config_paths: &[ConfigPath]) -> Option<Vec<ConfigPath>> {
     Some(paths)
 }
 
-pub fn load_from_paths(config_paths: &[ConfigPath]) -> Result<Config, Vec<String>> {
-    let builder = load_builder_from_paths(config_paths)?;
+pub fn load_from_paths(
+    config_paths: &[ConfigPath],
+    interpolation: ConfigInterpolation,
+) -> Result<Config, Vec<String>> {
+    let builder = load_builder_from_paths(config_paths, interpolation)?;
     let (config, build_warnings) = builder.build_with_warnings()?;
 
     for warning in build_warnings {
@@ -139,9 +143,10 @@ pub async fn load_from_paths_with_provider_and_secrets(
     allow_empty: bool,
     allow_component_limit_overrides: bool,
     local_access: LocalAccess,
+    interpolation: ConfigInterpolation,
 ) -> Result<Config, Vec<String>> {
     // Load secret backends first
-    let mut secrets_backends_loader = load_secret_backends_from_paths(config_paths)?;
+    let mut secrets_backends_loader = load_secret_backends_from_paths(config_paths, interpolation)?;
     // And then, if needed, retrieve secrets from configured backends
     let mut builder = if secrets_backends_loader.has_secrets_to_retrieve() {
         debug!(message = "Secret placeholders found, retrieving secrets from configured backends.");
@@ -149,10 +154,10 @@ pub async fn load_from_paths_with_provider_and_secrets(
             .retrieve(&mut signal_handler.subscribe())
             .await
             .map_err(|e| vec![e])?;
-        load_builder_from_paths_with_secrets(config_paths, resolved_secrets)?
+        load_builder_from_paths_with_secrets(config_paths, resolved_secrets, interpolation)?
     } else {
         debug!(message = "No secret placeholder found, skipping secret resolution.");
-        load_builder_from_paths(config_paths)?
+        load_builder_from_paths(config_paths, interpolation)?
     };
 
     builder.allow_empty = allow_empty;
@@ -162,7 +167,7 @@ pub async fn load_from_paths_with_provider_and_secrets(
 
     // If there's a provider, overwrite the existing config builder with the remote variant.
     if let Some(mut provider) = builder.provider {
-        builder = provider.build(signal_handler).await?;
+        builder = provider.build(signal_handler, interpolation).await?;
         debug!(message = "Provider configured.", provider = ?provider.get_component_name());
     }
 
@@ -220,16 +225,23 @@ where
 }
 
 /// Uses `ConfigBuilderLoader` to process `ConfigPaths`, deserializing to a `ConfigBuilder`.
-pub fn load_builder_from_paths(config_paths: &[ConfigPath]) -> Result<ConfigBuilder, Vec<String>> {
-    loader_from_paths(ConfigBuilderLoader::new(), config_paths)
+pub fn load_builder_from_paths(
+    config_paths: &[ConfigPath],
+    interpolation: ConfigInterpolation,
+) -> Result<ConfigBuilder, Vec<String>> {
+    loader_from_paths(ConfigBuilderLoader::new(interpolation), config_paths)
 }
 
 /// Uses `ConfigBuilderLoader` to process `ConfigPaths`, performing secret replacement and deserializing to a `ConfigBuilder`
 pub fn load_builder_from_paths_with_secrets(
     config_paths: &[ConfigPath],
     secrets: HashMap<String, String>,
+    interpolation: ConfigInterpolation,
 ) -> Result<ConfigBuilder, Vec<String>> {
-    loader_from_paths(ConfigBuilderLoader::with_secrets(secrets), config_paths)
+    loader_from_paths(
+        ConfigBuilderLoader::with_secrets(secrets, interpolation),
+        config_paths,
+    )
 }
 
 /// Uses `SourceLoader` to process `ConfigPaths`, deserializing to a toml `SourceMap`.
@@ -242,10 +254,12 @@ pub fn load_source_from_paths(
 /// Uses `SecretBackendLoader` to process `ConfigPaths`, deserializing to a `SecretBackends`.
 pub fn load_secret_backends_from_paths(
     config_paths: &[ConfigPath],
+    interpolation: ConfigInterpolation,
 ) -> Result<SecretBackendLoader, Vec<String>> {
-    loader_from_paths(SecretBackendLoader::new(), config_paths)
+    loader_from_paths(SecretBackendLoader::new(interpolation), config_paths)
 }
 
+/// Loads config text without env interpolation: a variable reference in `input` is an error.
 pub fn load_from_str(input: &str, format: Format) -> Result<Config, Vec<String>> {
     let builder = load_from_inputs(std::iter::once((input.as_bytes(), format)))?;
     let (config, build_warnings) = builder.build_with_warnings()?;
@@ -264,7 +278,9 @@ fn load_from_inputs(
     let mut errors = Vec::new();
 
     for (input, format) in inputs {
-        if let Err(errs) = load(input, format).and_then(|n| config.append(n)) {
+        if let Err(errs) =
+            load(input, format, ConfigInterpolation::Disabled).and_then(|n| config.append(n))
+        {
             // TODO: add back paths
             errors.extend(errs.iter().map(|e| e.to_string()));
         }
@@ -277,26 +293,27 @@ fn load_from_inputs(
     }
 }
 
-pub fn prepare_input<R: std::io::Read>(mut input: R) -> Result<String, Vec<String>> {
+pub fn prepare_input<R: std::io::Read>(
+    mut input: R,
+    interpolation: ConfigInterpolation,
+) -> Result<String, Vec<String>> {
     let mut source_string = String::new();
     input
         .read_to_string(&mut source_string)
         .map_err(|e| vec![e.to_string()])?;
 
-    let mut vars = std::env::vars().collect::<HashMap<_, _>>();
-    if !vars.contains_key("HOSTNAME") {
-        if let Ok(hostname) = crate::get_hostname() {
-            vars.insert("HOSTNAME".into(), hostname);
-        }
-    }
-    vars::interpolate(&source_string, &vars)
+    interpolation.apply(&source_string)
 }
 
-pub fn load<R: std::io::Read, T>(input: R, format: Format) -> Result<T, Vec<String>>
+pub fn load<R: std::io::Read, T>(
+    input: R,
+    format: Format,
+    interpolation: ConfigInterpolation,
+) -> Result<T, Vec<String>>
 where
     T: serde::de::DeserializeOwned,
 {
-    let with_vars = prepare_input(input)?;
+    let with_vars = prepare_input(input, interpolation)?;
 
     format::deserialize(&with_vars, format)
 }
@@ -333,7 +350,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::load_builder_from_paths;
-    use crate::config::{ComponentKey, ConfigPath};
+    use crate::config::{ComponentKey, ConfigInterpolation, ConfigPath};
 
     #[test]
     fn load_namespacing_folder() {
@@ -342,7 +359,7 @@ mod tests {
             .join("namespacing")
             .join("success");
         let configs = vec![ConfigPath::Dir(path)];
-        let builder = load_builder_from_paths(&configs).unwrap();
+        let builder = load_builder_from_paths(&configs, ConfigInterpolation::Disabled).unwrap();
         assert!(builder
             .transforms
             .contains_key(&ComponentKey::from("apache_parser")));
@@ -362,7 +379,7 @@ mod tests {
             .join("namespacing")
             .join("ignore-invalid");
         let configs = vec![ConfigPath::Dir(path)];
-        load_builder_from_paths(&configs).unwrap();
+        load_builder_from_paths(&configs, ConfigInterpolation::Disabled).unwrap();
     }
 
     #[test]
@@ -372,7 +389,7 @@ mod tests {
             .join("config-dir")
             .join("ignore-unknown");
         let configs = vec![ConfigPath::Dir(path)];
-        load_builder_from_paths(&configs).unwrap();
+        load_builder_from_paths(&configs, ConfigInterpolation::Disabled).unwrap();
     }
 
     #[test]
@@ -382,7 +399,7 @@ mod tests {
             .join("config-dir")
             .join("globals");
         let configs = vec![ConfigPath::Dir(path)];
-        load_builder_from_paths(&configs).unwrap();
+        load_builder_from_paths(&configs, ConfigInterpolation::Disabled).unwrap();
     }
 
     #[test]
@@ -392,6 +409,57 @@ mod tests {
             .join("config-dir")
             .join("globals-duplicate");
         let configs = vec![ConfigPath::Dir(path)];
-        load_builder_from_paths(&configs).unwrap();
+        load_builder_from_paths(&configs, ConfigInterpolation::Disabled).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod interpolation_tests {
+    use std::io::Write;
+
+    use super::{load_builder_from_paths, load_secret_backends_from_paths};
+    use crate::config::{ConfigInterpolation, ConfigPath, Format};
+
+    fn config_file(text: &str) -> tempfile::NamedTempFile {
+        let mut file = tempfile::Builder::new().suffix(".yaml").tempfile().unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        file
+    }
+
+    fn paths(file: &tempfile::NamedTempFile) -> Vec<ConfigPath> {
+        vec![ConfigPath::File(
+            file.path().to_path_buf(),
+            Some(Format::Yaml),
+        )]
+    }
+
+    #[test]
+    fn config_referencing_env_var_is_refused_when_interpolation_disabled() {
+        let file = config_file("data_dir: \"${HOME}\"\n");
+        let disabled = vec!["Env interpolation is disabled. name = \"HOME\"".to_string()];
+        assert_eq!(
+            load_builder_from_paths(&paths(&file), ConfigInterpolation::Disabled).err(),
+            Some(disabled.clone())
+        );
+        assert_eq!(
+            load_secret_backends_from_paths(&paths(&file), ConfigInterpolation::Disabled).err(),
+            Some(disabled)
+        );
+    }
+
+    #[test]
+    fn config_referencing_env_var_is_interpolated_when_interpolation_enabled() {
+        let home = std::env::var("HOME").expect("HOME must be set for this test");
+        let file = config_file("data_dir: \"${HOME}\"\n");
+        let builder = load_builder_from_paths(&paths(&file), ConfigInterpolation::Enabled).unwrap();
+        assert_eq!(builder.global.data_dir, Some(home.into()));
+    }
+
+    #[test]
+    fn escaped_dollar_loads_as_literal_when_interpolation_disabled() {
+        let file = config_file("data_dir: \"/var/lib/$$HOME\"\n");
+        let builder =
+            load_builder_from_paths(&paths(&file), ConfigInterpolation::Disabled).unwrap();
+        assert_eq!(builder.global.data_dir, Some("/var/lib/$HOME".into()));
     }
 }

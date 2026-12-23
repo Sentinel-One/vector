@@ -47,6 +47,12 @@ pub struct Opts {
         value_delimiter(',')
     )]
     pub config_dirs: Vec<PathBuf>,
+
+    /// Interpolate environment variables (`$VAR`, `${VAR}`) into config, as
+    /// `--enable-interpolation` does for a running Vector. Without it, config that references an
+    /// environment variable fails to load.
+    #[arg(long)]
+    pub enable_interpolation: bool,
 }
 
 impl Opts {
@@ -85,7 +91,10 @@ pub(crate) fn cmd(opts: &Opts) -> exitcode::ExitCode {
         None => return exitcode::CONFIG,
     };
 
-    let config = match config::load_from_paths(&paths) {
+    let config = match config::load_from_paths(
+        &paths,
+        config::ConfigInterpolation::from_flag(opts.enable_interpolation),
+    ) {
         Ok(config) => config,
         Err(errs) => {
             #[allow(clippy::print_stderr)]

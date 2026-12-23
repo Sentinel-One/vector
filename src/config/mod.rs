@@ -57,7 +57,7 @@ pub use transform::{
 };
 pub use unit_test::{build_unit_tests, build_unit_tests_main, UnitTestResult};
 pub use validation::warnings;
-pub use vars::{interpolate, ENVIRONMENT_VARIABLE_INTERPOLATION_REGEX};
+pub use vars::{interpolate, ConfigInterpolation, ENVIRONMENT_VARIABLE_INTERPOLATION_REGEX};
 pub use vector_lib::{
     config::{
         init_log_schema, init_telemetry, log_schema, proxy::ProxyConfig, telemetry, ComponentKey,

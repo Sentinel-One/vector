@@ -8,7 +8,7 @@ use url::Url;
 use vector_lib::configurable::configurable_component;
 
 use crate::{
-    config::{self, provider::ProviderConfig, ProxyConfig},
+    config::{self, provider::ProviderConfig, ConfigInterpolation, ProxyConfig},
     http::HttpClient,
     signal,
     tls::{TlsConfig, TlsSettings},
@@ -126,12 +126,17 @@ async fn http_request_to_config_builder(
     tls_options: Option<&TlsConfig>,
     headers: &IndexMap<String, String>,
     proxy: &ProxyConfig,
+    interpolation: ConfigInterpolation,
 ) -> BuildResult {
     let config_str = http_request(url, tls_options, headers, proxy)
         .await
         .map_err(|e| vec![e.to_owned()])?;
 
-    config::load(config_str.chunk(), crate::config::format::Format::Toml)
+    config::load(
+        config_str.chunk(),
+        crate::config::format::Format::Toml,
+        interpolation,
+    )
 }
 
 /// Polls the HTTP endpoint after/every `poll_interval_secs`, returning a stream of `ConfigBuilder`.
@@ -141,6 +146,7 @@ fn poll_http(
     tls_options: Option<TlsConfig>,
     headers: IndexMap<String, String>,
     proxy: ProxyConfig,
+    interpolation: ConfigInterpolation,
 ) -> impl Stream<Item = signal::SignalTo> {
     let duration = time::Duration::from_secs(poll_interval_secs);
     let mut interval = time::interval_at(time::Instant::now() + duration, duration);
@@ -149,7 +155,7 @@ fn poll_http(
         loop {
             interval.tick().await;
 
-            match http_request_to_config_builder(&url, tls_options.as_ref(), &headers, &proxy).await {
+            match http_request_to_config_builder(&url, tls_options.as_ref(), &headers, &proxy, interpolation).await {
                 Ok(config_builder) => yield signal::SignalTo::ReloadFromConfigBuilder(config_builder),
                 Err(_) => {},
             };
@@ -163,7 +169,11 @@ fn poll_http(
 }
 
 impl ProviderConfig for HttpConfig {
-    async fn build(&mut self, signal_handler: &mut signal::SignalHandler) -> BuildResult {
+    async fn build(
+        &mut self,
+        signal_handler: &mut signal::SignalHandler,
+        interpolation: ConfigInterpolation,
+    ) -> BuildResult {
         let url = self
             .url
             .take()
@@ -174,9 +184,14 @@ impl ProviderConfig for HttpConfig {
         let request = self.request.clone();
 
         let proxy = ProxyConfig::from_env().merge(&self.proxy);
-        let config_builder =
-            http_request_to_config_builder(&url, tls_options.as_ref(), &request.headers, &proxy)
-                .await?;
+        let config_builder = http_request_to_config_builder(
+            &url,
+            tls_options.as_ref(),
+            &request.headers,
+            &proxy,
+            interpolation,
+        )
+        .await?;
 
         // Poll for changes to remote configuration.
         signal_handler.add(poll_http(
@@ -185,6 +200,7 @@ impl ProviderConfig for HttpConfig {
             tls_options,
             request.headers.clone(),
             proxy.clone(),
+            interpolation,
         ));
 
         Ok(config_builder)

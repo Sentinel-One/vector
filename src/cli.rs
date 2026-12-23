@@ -261,6 +261,14 @@ pub struct RootOpts {
     /// anything that sets the process environment can grant it.
     #[arg(long)]
     pub enable_local: bool,
+
+    /// Interpolate environment variables (`$VAR`, `${VAR}`) into config.
+    ///
+    /// Without it, config that references an environment variable fails to load. `$$` still
+    /// stands for a literal `$`. It is a start option, with no environment variable, so that
+    /// pipeline config cannot grant itself access to the process environment.
+    #[arg(long)]
+    pub enable_interpolation: bool,
 }
 
 impl RootOpts {

@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use clap::Parser;
 use serde_json::Value;
 
-use super::{load_builder_from_paths, load_source_from_paths, process_paths, ConfigBuilder};
+use super::{
+    load_builder_from_paths, load_source_from_paths, process_paths, ConfigBuilder,
+    ConfigInterpolation,
+};
 use crate::cli::handle_config_errors;
 use crate::config;
 
@@ -55,6 +58,12 @@ pub struct Opts {
         value_delimiter(',')
     )]
     pub config_dirs: Vec<PathBuf>,
+
+    /// Interpolate environment variables (`$VAR`, `${VAR}`) into config, as
+    /// `--enable-interpolation` does for a running Vector. Without it, config that references an
+    /// environment variable fails to load.
+    #[arg(long)]
+    pub enable_interpolation: bool,
 }
 
 impl Opts {
@@ -167,7 +176,10 @@ pub fn cmd(opts: &Opts) -> exitcode::ExitCode {
     // Start by serializing to a `ConfigBuilder`. This will leverage validation in config
     // builder fields which we'll use to error out if required.
     let (paths, builder) = match process_paths(&paths) {
-        Some(paths) => match load_builder_from_paths(&paths) {
+        Some(paths) => match load_builder_from_paths(
+            &paths,
+            ConfigInterpolation::from_flag(opts.enable_interpolation),
+        ) {
             Ok(builder) => (paths, builder),
             Err(errs) => return handle_config_errors(errs),
         },

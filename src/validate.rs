@@ -7,7 +7,7 @@ use colored::*;
 use exitcode::ExitCode;
 
 use crate::{
-    config::{self, Config, ConfigDiff, LocalAccess},
+    config::{self, Config, ConfigDiff, ConfigInterpolation, LocalAccess},
     extra_context::ExtraContext,
     topology::{self, builder::TopologyPieces},
 };
@@ -44,6 +44,12 @@ pub struct Opts {
     /// validation, because that is what a default run does.
     #[arg(long)]
     pub enable_local: bool,
+
+    /// Validate as though Vector were started with `--enable-interpolation`.
+    ///
+    /// Without this, config that references an environment variable fails validation.
+    #[arg(long)]
+    pub enable_interpolation: bool,
 
     /// Vector config files in TOML format to validate.
     #[arg(
@@ -165,9 +171,12 @@ pub fn validate_config(opts: &Opts, fmt: &mut Formatter) -> Option<Config> {
         fmt.title(format!("Failed to load {:?}", &paths_list));
         fmt.sub_error(errors);
     };
-    let mut builder = config::load_builder_from_paths(&paths)
-        .map_err(&mut report_error)
-        .ok()?;
+    let mut builder = config::load_builder_from_paths(
+        &paths,
+        ConfigInterpolation::from_flag(opts.enable_interpolation),
+    )
+    .map_err(&mut report_error)
+    .ok()?;
     // Not a config key, so it has to be applied here rather than read from the file. Without it
     // `validate` would describe a default run even when asked about a permissive one.
     builder.allow_component_limit_overrides = opts.allow_component_limit_overrides;
