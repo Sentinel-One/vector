@@ -1,7 +1,7 @@
 use std::{path::Path, time::Duration};
 
 use indexmap::IndexMap;
-use vector_lib::config::GlobalOptions;
+use vector_lib::config::{GlobalOptions, LocalAccess};
 use vector_lib::configurable::configurable_component;
 
 use crate::{enrichment_tables::EnrichmentTables, providers::Providers, secrets::SecretBackends};
@@ -86,6 +86,12 @@ pub struct ConfigBuilder {
     #[serde(skip)]
     #[doc(hidden)]
     pub allow_component_limit_overrides: bool,
+
+    /// Not a config key: it comes from `--enable-local`, so a pipeline file cannot grant itself
+    /// access to host files, processes or Unix sockets.
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub local_access: LocalAccess,
 }
 
 impl From<Config> for ConfigBuilder {
@@ -104,6 +110,7 @@ impl From<Config> for ConfigBuilder {
             secret,
             graceful_shutdown_duration,
             allow_component_limit_overrides,
+            local_access,
         } = config;
 
         let transforms = transforms
@@ -134,6 +141,7 @@ impl From<Config> for ConfigBuilder {
             graceful_shutdown_duration,
             allow_empty: false,
             allow_component_limit_overrides,
+            local_access,
         }
     }
 }

@@ -12,7 +12,7 @@ use vector_config_macros::configurable_component;
 use vector_lib::chkpts::{Accessor, CheckpointStore};
 use vector_lib::{
     config::{
-        AcknowledgementsConfig, GlobalOptions, LogNamespace, SourceAcknowledgementsConfig,
+        AcknowledgementsConfig, GlobalOptions, LocalAccess, LogNamespace, SourceAcknowledgementsConfig,
         SourceOutput,
     },
     source::Source,
@@ -151,6 +151,7 @@ pub struct SourceContext {
     /// Extra context data provided by the running app and shared across all components. This can be
     /// used to pass shared settings or other data from outside the components.
     pub extra_context: ExtraContext,
+    pub local_access: LocalAccess,
     checkpoint_store: Arc<tokio::sync::Mutex<Option<CheckpointStore>>>,
 }
 
@@ -165,6 +166,7 @@ impl SourceContext {
         schema: schema::Options,
         schema_definitions: HashMap<Option<String>, schema::Definition>,
         extra_context: ExtraContext,
+        local_access: LocalAccess,
         checkpoint_store: Arc<tokio::sync::Mutex<Option<CheckpointStore>>>,
     ) -> SourceContext {
         SourceContext {
@@ -177,6 +179,7 @@ impl SourceContext {
             schema_definitions,
             schema,
             extra_context,
+            local_access,
             checkpoint_store,
         }
     }
@@ -199,6 +202,7 @@ impl SourceContext {
                 schema_definitions: HashMap::default(),
                 schema: Default::default(),
                 extra_context: Default::default(),
+                local_access: LocalAccess::Enabled,
                 checkpoint_store: Arc::new(tokio::sync::Mutex::new(None)),
             },
             shutdown,
@@ -220,6 +224,7 @@ impl SourceContext {
             schema_definitions: schema_definitions.unwrap_or_default(),
             schema: Default::default(),
             extra_context: Default::default(),
+            local_access: LocalAccess::Enabled,
             checkpoint_store: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }

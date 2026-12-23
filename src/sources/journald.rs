@@ -329,6 +329,7 @@ type Record = HashMap<String, String>;
 #[typetag::serde(name = "journald")]
 impl SourceConfig for JournaldConfig {
     async fn build(&self, cx: SourceContext) -> crate::Result<super::Source> {
+        cx.local_access.require("`journald` source")?;
         if self.remap_priority {
             warn!("DEPRECATION, option `remap_priority` has been deprecated. Please use the `remap` transform and function `to_syslog_level` instead.");
         }

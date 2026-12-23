@@ -22,7 +22,7 @@ use vector_lib::configurable::NamedComponent;
 use super::{
     builder::ConfigBuilder, format, validation, vars, Config, ConfigPath, Format, FormatHint,
 };
-use crate::{config::ProviderConfig, signal};
+use crate::{config::{LocalAccess, ProviderConfig}, signal};
 
 pub static CONFIG_PATHS: Mutex<Vec<ConfigPath>> = Mutex::new(Vec::new());
 
@@ -138,6 +138,7 @@ pub async fn load_from_paths_with_provider_and_secrets(
     signal_handler: &mut signal::SignalHandler,
     allow_empty: bool,
     allow_component_limit_overrides: bool,
+    local_access: LocalAccess,
 ) -> Result<Config, Vec<String>> {
     // Load secret backends first
     let mut secrets_backends_loader = load_secret_backends_from_paths(config_paths)?;
@@ -168,6 +169,7 @@ pub async fn load_from_paths_with_provider_and_secrets(
     // Set after the provider swap above, which replaces the whole builder: a start option must
     // survive a config that came from a provider.
     builder.allow_component_limit_overrides = allow_component_limit_overrides;
+    builder.local_access = local_access;
 
     let (new_config, build_warnings) = builder.build_with_warnings()?;
 

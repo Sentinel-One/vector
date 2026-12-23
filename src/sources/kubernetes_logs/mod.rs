@@ -312,6 +312,7 @@ impl Default for Config {
 #[typetag::serde(name = "kubernetes_logs")]
 impl SourceConfig for Config {
     async fn build(&self, cx: SourceContext) -> crate::Result<sources::Source> {
+        cx.local_access.require("`kubernetes_logs` source")?;
         let log_namespace = cx.log_namespace(self.log_namespace);
         let source = Source::new(self, &cx.globals, &cx.key).await?;
 

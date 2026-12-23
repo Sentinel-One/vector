@@ -42,6 +42,27 @@ mod queue_delay;
 #[cfg(all(feature = "sinks-socket", feature = "sources-socket"))]
 mod crash;
 mod doesnt_reload;
+#[cfg(all(
+    unix,
+    feature = "sources-file",
+    feature = "sources-exec",
+    feature = "sources-file_descriptor",
+    feature = "sources-stdin",
+    feature = "sources-host_metrics",
+    feature = "sources-journald",
+    feature = "sources-kubernetes_logs",
+    feature = "sources-docker_logs",
+    feature = "sources-socket",
+    feature = "sources-syslog",
+    feature = "sources-statsd",
+    feature = "sources-dnstap",
+    feature = "sources-static_metrics",
+    feature = "sinks-blackhole",
+    feature = "sinks-file",
+    feature = "sinks-socket",
+    feature = "sinks-statsd"
+))]
+mod local_access;
 #[cfg(all(feature = "sources-http_server", feature = "sinks-http"))]
 mod end_to_end;
 #[cfg(all(

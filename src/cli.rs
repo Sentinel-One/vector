@@ -251,6 +251,16 @@ pub struct RootOpts {
     /// a ceiling set by whoever runs Vector cannot be lifted by editing pipeline config.
     #[arg(long, env = "VECTOR_ALLOW_COMPONENT_LIMIT_OVERRIDES")]
     pub allow_component_limit_overrides: bool,
+
+    /// Allow components that use the local host: reading or writing local files, running
+    /// commands, and Unix sockets (e.g. the `file` and `exec` sources, the `file` sink, and the
+    /// Unix modes of `socket`).
+    ///
+    /// Without it, such components fail to build, so Vector refuses to start or rejects the reload.
+    /// It is a start option, with no environment variable, so that neither pipeline config nor
+    /// anything that sets the process environment can grant it.
+    #[arg(long)]
+    pub enable_local: bool,
 }
 
 impl RootOpts {

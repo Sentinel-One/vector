@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use vector_config::configurable_component;
 pub use vector_lib::config::{
-    AcknowledgementsConfig, DataType, GlobalOptions, Input, LogNamespace,
+    AcknowledgementsConfig, DataType, GlobalOptions, Input, LocalAccess, LogNamespace,
     SourceAcknowledgementsConfig, SourceOutput, TransformOutput,
 };
 pub use vector_lib::configurable::component::{
@@ -110,6 +110,9 @@ pub struct Config {
     /// Settable only by whoever starts the process (`--allow-component-limit-overrides`), never
     /// from config, so a ceiling cannot be lifted by editing a pipeline file.
     pub allow_component_limit_overrides: bool,
+    /// Settable only by whoever starts the process (`--enable-local`), never from config.
+    #[serde(skip)]
+    pub local_access: LocalAccess,
 }
 
 impl Config {
@@ -462,7 +465,8 @@ mod tests {
 
     async fn load(config: &str, format: config::Format) -> Result<Vec<String>, Vec<String>> {
         match config::load_from_str(config, format) {
-            Ok(c) => {
+            Ok(mut c) => {
+                c.local_access = vector_lib::config::LocalAccess::Enabled;
                 let diff = ConfigDiff::initial(&c);
                 let c2 = config::load_from_str(config, format).unwrap();
                 match (

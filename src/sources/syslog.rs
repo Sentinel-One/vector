@@ -229,6 +229,7 @@ impl SourceConfig for SyslogConfig {
                 path,
                 socket_file_mode,
             } => {
+                cx.local_access.require("`syslog` source in `unix` mode")?;
                 let max_length = self.max_length;
 
                 build_unix_stream_source(
