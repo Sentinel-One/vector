@@ -7,7 +7,7 @@ use colored::*;
 use exitcode::ExitCode;
 
 use crate::{
-    config::{self, Config, ConfigDiff, ConfigInterpolation, LocalAccess},
+    config::{self, Config, ConfigDiff, LoadOptions, LocalAccess},
     extra_context::ExtraContext,
     topology::{self, builder::TopologyPieces},
 };
@@ -50,6 +50,12 @@ pub struct Opts {
     /// Without this, config that references an environment variable fails validation.
     #[arg(long)]
     pub enable_interpolation: bool,
+
+    /// Validate as though Vector were started with `--enable-secrets`.
+    ///
+    /// Without this, config that uses secrets fails validation.
+    #[arg(long)]
+    pub enable_secrets: bool,
 
     /// Vector config files in TOML format to validate.
     #[arg(
@@ -173,7 +179,7 @@ pub fn validate_config(opts: &Opts, fmt: &mut Formatter) -> Option<Config> {
     };
     let mut builder = config::load_builder_from_paths(
         &paths,
-        ConfigInterpolation::from_flag(opts.enable_interpolation),
+        LoadOptions::from_flags(opts.enable_interpolation, opts.enable_secrets),
     )
     .map_err(&mut report_error)
     .ok()?;

@@ -8,13 +8,13 @@ use futures::TryFutureExt;
 use indexmap::IndexMap;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
-use toml::value::Table;
+use toml::value::{Table, Value};
 use vector_lib::config::ComponentKey;
 
 use crate::{
     config::{
         loading::{deserialize_table, prepare_input, process::Process, ComponentHint, Loader},
-        ConfigInterpolation, SecretBackend,
+        LoadOptions, SecretBackend,
     },
     secrets::SecretBackends,
     signal,
@@ -30,6 +30,92 @@ use crate::{
 pub static COLLECTOR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"SECRET\[([[:word:]]+)\.([[:word:].]+)\]").unwrap());
 
+/// Whether config may use secrets: a `secret` backend block or a `SECRET[backend.key]`
+/// placeholder.
+///
+/// Set only by the `--enable-secrets` start option, never from config: a backend runs a command
+/// or reads host files or a cloud secret store with the process's own credentials, and a
+/// placeholder puts what it returns into component settings the config controls.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SecretsAccess {
+    #[default]
+    Disabled,
+    Enabled,
+}
+
+impl SecretsAccess {
+    pub const fn from_flag(enabled: bool) -> Self {
+        if enabled {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        }
+    }
+
+    /// Refuses every placeholder in a parsed file's field names and values. This runs while
+    /// files load, before any backend is asked for a secret.
+    pub(crate) fn check_placeholders(self, table: &Table) -> Result<(), Vec<String>> {
+        let errors = match self {
+            Self::Enabled => vec![],
+            Self::Disabled => table
+                .iter()
+                .flat_map(|(key, value)| {
+                    placeholders(key)
+                        .into_iter()
+                        .chain(value_placeholders(value))
+                })
+                .map(|placeholder| format!("Secrets are disabled. placeholder = {placeholder:?}"))
+                .collect(),
+        };
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// Refuses every configured backend, referenced or not.
+    pub(crate) fn check_backends<'a>(
+        self,
+        backends: impl Iterator<Item = &'a ComponentKey>,
+    ) -> Result<(), Vec<String>> {
+        let errors: Vec<String> = match self {
+            Self::Enabled => vec![],
+            Self::Disabled => backends
+                .map(|backend| format!("Secrets are disabled. backend = {:?}", backend.id()))
+                .collect(),
+        };
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+}
+
+fn placeholders(text: &str) -> Vec<String> {
+    COLLECTOR
+        .find_iter(text)
+        .map(|placeholder| placeholder.as_str().to_owned())
+        .collect()
+}
+
+fn value_placeholders(value: &Value) -> Vec<String> {
+    match value {
+        Value::String(text) => placeholders(text),
+        Value::Array(values) => values.iter().flat_map(value_placeholders).collect(),
+        Value::Table(table) => table
+            .iter()
+            .flat_map(|(key, value)| {
+                placeholders(key)
+                    .into_iter()
+                    .chain(value_placeholders(value))
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
 /// Helper type for specifically deserializing secrets backends.
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub(crate) struct SecretBackendOuter {
@@ -43,15 +129,15 @@ pub struct SecretBackendLoader {
     backends: IndexMap<ComponentKey, SecretBackends>,
     pub(crate) secret_keys: HashMap<String, HashSet<String>>,
     #[serde(skip)]
-    interpolation: ConfigInterpolation,
+    load_options: LoadOptions,
 }
 
 impl SecretBackendLoader {
-    pub(crate) fn new(interpolation: ConfigInterpolation) -> Self {
+    pub(crate) fn new(load_options: LoadOptions) -> Self {
         Self {
             backends: IndexMap::new(),
             secret_keys: HashMap::new(),
-            interpolation,
+            load_options,
         }
     }
 
@@ -100,7 +186,7 @@ impl Process for SecretBackendLoader {
     }
 
     fn interpolate_env(&self, table: Table) -> Result<Table, Vec<String>> {
-        self.interpolation.apply(table)
+        self.load_options.apply(table)
     }
 
     fn merge(&mut self, table: Table, _: Option<ComponentHint>) -> Result<(), Vec<String>> {
@@ -338,6 +424,34 @@ pub fn interpolate(input: &str, secrets: &HashMap<String, String>) -> Result<Str
         Ok(output)
     } else {
         Err(errors)
+    }
+}
+
+#[cfg(test)]
+mod secrets_access_tests {
+    use toml::value::Table;
+
+    use super::SecretsAccess;
+
+    #[test]
+    fn disabled_secrets_refuse_placeholders_in_field_names_and_nested_values() {
+        let table: Table = serde_yaml::from_str(
+            "a: plain\nb: \"x SECRET[foo.bar] y\"\nc: [{d: \"SECRET[foo.baz]\"}]\nSECRET[foo.qux]: 1",
+        )
+        .unwrap();
+        let mut errors = SecretsAccess::Disabled
+            .check_placeholders(&table)
+            .unwrap_err();
+        errors.sort();
+        assert_eq!(
+            errors,
+            vec![
+                "Secrets are disabled. placeholder = \"SECRET[foo.bar]\"".to_string(),
+                "Secrets are disabled. placeholder = \"SECRET[foo.baz]\"".to_string(),
+                "Secrets are disabled. placeholder = \"SECRET[foo.qux]\"".to_string(),
+            ]
+        );
+        assert_eq!(SecretsAccess::Enabled.check_placeholders(&table), Ok(()));
     }
 }
 

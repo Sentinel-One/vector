@@ -3,7 +3,7 @@ use enum_dispatch::enum_dispatch;
 use vector_lib::configurable::{configurable_component, NamedComponent};
 
 use crate::{
-    config::{ConfigBuilder, ConfigInterpolation, ProviderConfig},
+    config::{ConfigBuilder, LoadOptions, ProviderConfig},
     signal,
 };
 

@@ -4,8 +4,7 @@ use clap::Parser;
 use serde_json::Value;
 
 use super::{
-    load_builder_from_paths, load_source_from_paths, process_paths, ConfigBuilder,
-    ConfigInterpolation,
+    load_builder_from_paths, load_source_from_paths, process_paths, ConfigBuilder, LoadOptions,
 };
 use crate::cli::handle_config_errors;
 use crate::config;
@@ -64,6 +63,11 @@ pub struct Opts {
     /// environment variable fails to load.
     #[arg(long)]
     pub enable_interpolation: bool,
+
+    /// Allow secrets in config, as `--enable-secrets` does for a running Vector. Without it,
+    /// config that uses secrets fails to load.
+    #[arg(long)]
+    pub enable_secrets: bool,
 }
 
 impl Opts {
@@ -178,7 +182,7 @@ pub fn cmd(opts: &Opts) -> exitcode::ExitCode {
     let (paths, builder) = match process_paths(&paths) {
         Some(paths) => match load_builder_from_paths(
             &paths,
-            ConfigInterpolation::from_flag(opts.enable_interpolation),
+            LoadOptions::from_flags(opts.enable_interpolation, opts.enable_secrets),
         ) {
             Ok(builder) => (paths, builder),
             Err(errs) => return handle_config_errors(errs),

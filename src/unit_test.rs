@@ -45,6 +45,11 @@ pub struct Opts {
     /// environment variable fails to load.
     #[arg(long)]
     pub enable_interpolation: bool,
+
+    /// Allow secrets in config, as `--enable-secrets` does for a running Vector. Without it,
+    /// config that uses secrets fails to load.
+    #[arg(long)]
+    pub enable_secrets: bool,
 }
 
 impl Opts {
@@ -80,7 +85,7 @@ pub async fn cmd(opts: &Opts, signal_handler: &mut signal::SignalHandler) -> exi
     }
     match config::build_unit_tests_main(
         &paths,
-        config::ConfigInterpolation::from_flag(opts.enable_interpolation),
+        config::LoadOptions::from_flags(opts.enable_interpolation, opts.enable_secrets),
         signal_handler,
     )
     .await

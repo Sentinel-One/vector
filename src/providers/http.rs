@@ -8,7 +8,7 @@ use url::Url;
 use vector_lib::configurable::configurable_component;
 
 use crate::{
-    config::{self, provider::ProviderConfig, ConfigInterpolation, ProxyConfig},
+    config::{self, provider::ProviderConfig, LoadOptions, ProxyConfig},
     http::HttpClient,
     signal,
     tls::{TlsConfig, TlsSettings},
@@ -126,7 +126,7 @@ async fn http_request_to_config_builder(
     tls_options: Option<&TlsConfig>,
     headers: &IndexMap<String, String>,
     proxy: &ProxyConfig,
-    interpolation: ConfigInterpolation,
+    load_options: LoadOptions,
 ) -> BuildResult {
     let config_str = http_request(url, tls_options, headers, proxy)
         .await
@@ -135,7 +135,7 @@ async fn http_request_to_config_builder(
     config::load(
         config_str.chunk(),
         crate::config::format::Format::Toml,
-        interpolation,
+        load_options,
     )
 }
 
@@ -146,7 +146,7 @@ fn poll_http(
     tls_options: Option<TlsConfig>,
     headers: IndexMap<String, String>,
     proxy: ProxyConfig,
-    interpolation: ConfigInterpolation,
+    load_options: LoadOptions,
 ) -> impl Stream<Item = signal::SignalTo> {
     let duration = time::Duration::from_secs(poll_interval_secs);
     let mut interval = time::interval_at(time::Instant::now() + duration, duration);
@@ -155,7 +155,7 @@ fn poll_http(
         loop {
             interval.tick().await;
 
-            match http_request_to_config_builder(&url, tls_options.as_ref(), &headers, &proxy, interpolation).await {
+            match http_request_to_config_builder(&url, tls_options.as_ref(), &headers, &proxy, load_options).await {
                 Ok(config_builder) => yield signal::SignalTo::ReloadFromConfigBuilder(config_builder),
                 Err(_) => {},
             };
@@ -172,7 +172,7 @@ impl ProviderConfig for HttpConfig {
     async fn build(
         &mut self,
         signal_handler: &mut signal::SignalHandler,
-        interpolation: ConfigInterpolation,
+        load_options: LoadOptions,
     ) -> BuildResult {
         let url = self
             .url
@@ -189,7 +189,7 @@ impl ProviderConfig for HttpConfig {
             tls_options.as_ref(),
             &request.headers,
             &proxy,
-            interpolation,
+            load_options,
         )
         .await?;
 
@@ -200,7 +200,7 @@ impl ProviderConfig for HttpConfig {
             tls_options,
             request.headers.clone(),
             proxy.clone(),
-            interpolation,
+            load_options,
         ));
 
         Ok(config_builder)

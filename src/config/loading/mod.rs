@@ -17,15 +17,59 @@ use loader::process::Process;
 pub use loader::*;
 pub use secret::*;
 pub use source::*;
+use toml::value::Table;
 use vector_lib::configurable::NamedComponent;
 
 use super::{
     builder::ConfigBuilder, format, validation, Config, ConfigInterpolation, ConfigPath, Format,
     FormatHint,
 };
-use crate::{config::{LocalAccess, ProviderConfig}, signal};
+use crate::{
+    config::{LocalAccess, ProviderConfig},
+    signal,
+};
 
 pub static CONFIG_PATHS: Mutex<Vec<ConfigPath>> = Mutex::new(Vec::new());
+
+/// What pipeline config may use while it loads. Both come from start options, never from config.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LoadOptions {
+    pub interpolation: ConfigInterpolation,
+    pub secrets: SecretsAccess,
+}
+
+impl LoadOptions {
+    pub const fn from_flags(enable_interpolation: bool, enable_secrets: bool) -> Self {
+        Self {
+            interpolation: ConfigInterpolation::from_flag(enable_interpolation),
+            secrets: SecretsAccess::from_flag(enable_secrets),
+        }
+    }
+
+    /// Checks a parsed file for secret placeholders, then interpolates environment variables.
+    pub fn apply(self, table: Table) -> Result<Table, Vec<String>> {
+        match (
+            self.secrets.check_placeholders(&table),
+            self.interpolation.apply(table),
+        ) {
+            (Ok(()), result) => result,
+            (Err(errors), Ok(_)) => Err(errors),
+            (Err(errors), Err(more)) => Err(errors.into_iter().chain(more).collect()),
+        }
+    }
+
+    /// The start options that grant the same, for a Vector process started from this one.
+    pub fn start_options(self) -> Vec<&'static str> {
+        [
+            (self.interpolation == ConfigInterpolation::Enabled)
+                .then_some("--enable-interpolation"),
+            (self.secrets == SecretsAccess::Enabled).then_some("--enable-secrets"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
 
 pub(super) fn read_dir<P: AsRef<Path> + Debug>(path: P) -> Result<ReadDir, Vec<String>> {
     path.as_ref()
@@ -122,9 +166,9 @@ pub fn process_paths(config_paths: &[ConfigPath]) -> Option<Vec<ConfigPath>> {
 
 pub fn load_from_paths(
     config_paths: &[ConfigPath],
-    interpolation: ConfigInterpolation,
+    load_options: LoadOptions,
 ) -> Result<Config, Vec<String>> {
-    let builder = load_builder_from_paths(config_paths, interpolation)?;
+    let builder = load_builder_from_paths(config_paths, load_options)?;
     let (config, build_warnings) = builder.build_with_warnings()?;
 
     for warning in build_warnings {
@@ -143,10 +187,10 @@ pub async fn load_from_paths_with_provider_and_secrets(
     allow_empty: bool,
     allow_component_limit_overrides: bool,
     local_access: LocalAccess,
-    interpolation: ConfigInterpolation,
+    load_options: LoadOptions,
 ) -> Result<Config, Vec<String>> {
     // Load secret backends first
-    let mut secrets_backends_loader = load_secret_backends_from_paths(config_paths, interpolation)?;
+    let mut secrets_backends_loader = load_secret_backends_from_paths(config_paths, load_options)?;
     // And then, if needed, retrieve secrets from configured backends
     let mut builder = if secrets_backends_loader.has_secrets_to_retrieve() {
         debug!(message = "Secret placeholders found, retrieving secrets from configured backends.");
@@ -154,10 +198,10 @@ pub async fn load_from_paths_with_provider_and_secrets(
             .retrieve(&mut signal_handler.subscribe())
             .await
             .map_err(|e| vec![e])?;
-        load_builder_from_paths_with_secrets(config_paths, resolved_secrets, interpolation)?
+        load_builder_from_paths_with_secrets(config_paths, resolved_secrets, load_options)?
     } else {
         debug!(message = "No secret placeholder found, skipping secret resolution.");
-        load_builder_from_paths(config_paths, interpolation)?
+        load_builder_from_paths(config_paths, load_options)?
     };
 
     builder.allow_empty = allow_empty;
@@ -167,7 +211,7 @@ pub async fn load_from_paths_with_provider_and_secrets(
 
     // If there's a provider, overwrite the existing config builder with the remote variant.
     if let Some(mut provider) = builder.provider {
-        builder = provider.build(signal_handler, interpolation).await?;
+        builder = provider.build(signal_handler, load_options).await?;
         debug!(message = "Provider configured.", provider = ?provider.get_component_name());
     }
 
@@ -175,6 +219,7 @@ pub async fn load_from_paths_with_provider_and_secrets(
     // survive a config that came from a provider.
     builder.allow_component_limit_overrides = allow_component_limit_overrides;
     builder.local_access = local_access;
+    builder.secrets = load_options.secrets;
 
     let (new_config, build_warnings) = builder.build_with_warnings()?;
 
@@ -227,19 +272,19 @@ where
 /// Uses `ConfigBuilderLoader` to process `ConfigPaths`, deserializing to a `ConfigBuilder`.
 pub fn load_builder_from_paths(
     config_paths: &[ConfigPath],
-    interpolation: ConfigInterpolation,
+    load_options: LoadOptions,
 ) -> Result<ConfigBuilder, Vec<String>> {
-    loader_from_paths(ConfigBuilderLoader::new(interpolation), config_paths)
+    loader_from_paths(ConfigBuilderLoader::new(load_options), config_paths)
 }
 
 /// Uses `ConfigBuilderLoader` to process `ConfigPaths`, performing secret replacement and deserializing to a `ConfigBuilder`
 pub fn load_builder_from_paths_with_secrets(
     config_paths: &[ConfigPath],
     secrets: HashMap<String, String>,
-    interpolation: ConfigInterpolation,
+    load_options: LoadOptions,
 ) -> Result<ConfigBuilder, Vec<String>> {
     loader_from_paths(
-        ConfigBuilderLoader::with_secrets(secrets, interpolation),
+        ConfigBuilderLoader::with_secrets(secrets, load_options),
         config_paths,
     )
 }
@@ -254,12 +299,12 @@ pub fn load_source_from_paths(
 /// Uses `SecretBackendLoader` to process `ConfigPaths`, deserializing to a `SecretBackends`.
 pub fn load_secret_backends_from_paths(
     config_paths: &[ConfigPath],
-    interpolation: ConfigInterpolation,
+    load_options: LoadOptions,
 ) -> Result<SecretBackendLoader, Vec<String>> {
-    loader_from_paths(SecretBackendLoader::new(interpolation), config_paths)
+    loader_from_paths(SecretBackendLoader::new(load_options), config_paths)
 }
 
-/// Loads config text without env interpolation: a variable reference in `input` is an error.
+/// Loads config text without env load_options: a variable reference in `input` is an error.
 pub fn load_from_str(input: &str, format: Format) -> Result<Config, Vec<String>> {
     let builder = load_from_inputs(std::iter::once((input.as_bytes(), format)))?;
     let (config, build_warnings) = builder.build_with_warnings()?;
@@ -279,7 +324,7 @@ fn load_from_inputs(
 
     for (input, format) in inputs {
         if let Err(errs) =
-            load(input, format, ConfigInterpolation::Disabled).and_then(|n| config.append(n))
+            load(input, format, LoadOptions::default()).and_then(|n| config.append(n))
         {
             // TODO: add back paths
             errors.extend(errs.iter().map(|e| e.to_string()));
@@ -305,12 +350,12 @@ pub fn prepare_input<R: std::io::Read>(mut input: R) -> Result<String, Vec<Strin
 pub fn load<R: std::io::Read, T>(
     input: R,
     format: Format,
-    interpolation: ConfigInterpolation,
+    load_options: LoadOptions,
 ) -> Result<T, Vec<String>>
 where
     T: serde::de::DeserializeOwned,
 {
-    let table = interpolation.apply(format::deserialize(&prepare_input(input)?, format)?)?;
+    let table = load_options.apply(format::deserialize(&prepare_input(input)?, format)?)?;
 
     toml::Value::Table(table)
         .try_into()
@@ -349,7 +394,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::load_builder_from_paths;
-    use crate::config::{ComponentKey, ConfigInterpolation, ConfigPath};
+    use crate::config::{ComponentKey, ConfigPath, LoadOptions};
 
     #[test]
     fn load_namespacing_folder() {
@@ -358,7 +403,7 @@ mod tests {
             .join("namespacing")
             .join("success");
         let configs = vec![ConfigPath::Dir(path)];
-        let builder = load_builder_from_paths(&configs, ConfigInterpolation::Disabled).unwrap();
+        let builder = load_builder_from_paths(&configs, LoadOptions::default()).unwrap();
         assert!(builder
             .transforms
             .contains_key(&ComponentKey::from("apache_parser")));
@@ -378,7 +423,7 @@ mod tests {
             .join("namespacing")
             .join("ignore-invalid");
         let configs = vec![ConfigPath::Dir(path)];
-        load_builder_from_paths(&configs, ConfigInterpolation::Disabled).unwrap();
+        load_builder_from_paths(&configs, LoadOptions::default()).unwrap();
     }
 
     #[test]
@@ -388,7 +433,7 @@ mod tests {
             .join("config-dir")
             .join("ignore-unknown");
         let configs = vec![ConfigPath::Dir(path)];
-        load_builder_from_paths(&configs, ConfigInterpolation::Disabled).unwrap();
+        load_builder_from_paths(&configs, LoadOptions::default()).unwrap();
     }
 
     #[test]
@@ -398,7 +443,7 @@ mod tests {
             .join("config-dir")
             .join("globals");
         let configs = vec![ConfigPath::Dir(path)];
-        load_builder_from_paths(&configs, ConfigInterpolation::Disabled).unwrap();
+        load_builder_from_paths(&configs, LoadOptions::default()).unwrap();
     }
 
     #[test]
@@ -408,7 +453,7 @@ mod tests {
             .join("config-dir")
             .join("globals-duplicate");
         let configs = vec![ConfigPath::Dir(path)];
-        load_builder_from_paths(&configs, ConfigInterpolation::Disabled).unwrap();
+        load_builder_from_paths(&configs, LoadOptions::default()).unwrap();
     }
 }
 
@@ -417,7 +462,7 @@ mod interpolation_tests {
     use std::io::Write;
 
     use super::{load_builder_from_paths, load_secret_backends_from_paths};
-    use crate::config::{ConfigInterpolation, ConfigPath, Format};
+    use crate::config::{ConfigPath, Format, LoadOptions};
 
     fn config_file(text: &str) -> tempfile::NamedTempFile {
         let mut file = tempfile::Builder::new().suffix(".yaml").tempfile().unwrap();
@@ -437,11 +482,11 @@ mod interpolation_tests {
         let file = config_file("data_dir: \"${HOME}\"\n");
         let disabled = vec!["Env interpolation is disabled. name = \"HOME\"".to_string()];
         assert_eq!(
-            load_builder_from_paths(&paths(&file), ConfigInterpolation::Disabled).err(),
+            load_builder_from_paths(&paths(&file), LoadOptions::default()).err(),
             Some(disabled.clone())
         );
         assert_eq!(
-            load_secret_backends_from_paths(&paths(&file), ConfigInterpolation::Disabled).err(),
+            load_secret_backends_from_paths(&paths(&file), LoadOptions::default()).err(),
             Some(disabled)
         );
     }
@@ -450,15 +495,76 @@ mod interpolation_tests {
     fn config_referencing_env_var_is_interpolated_when_interpolation_enabled() {
         let home = std::env::var("HOME").expect("HOME must be set for this test");
         let file = config_file("data_dir: \"${HOME}\"\n");
-        let builder = load_builder_from_paths(&paths(&file), ConfigInterpolation::Enabled).unwrap();
+        let builder =
+            load_builder_from_paths(&paths(&file), LoadOptions::from_flags(true, false)).unwrap();
         assert_eq!(builder.global.data_dir, Some(home.into()));
     }
 
     #[test]
     fn escaped_dollar_loads_as_literal_when_interpolation_disabled() {
         let file = config_file("data_dir: \"/var/lib/$$HOME\"\n");
-        let builder =
-            load_builder_from_paths(&paths(&file), ConfigInterpolation::Disabled).unwrap();
+        let builder = load_builder_from_paths(&paths(&file), LoadOptions::default()).unwrap();
         assert_eq!(builder.global.data_dir, Some("/var/lib/$HOME".into()));
+    }
+}
+
+#[cfg(test)]
+mod secrets_tests {
+    use std::io::Write;
+
+    use super::{load_builder_from_paths, load_secret_backends_from_paths, LoadOptions};
+    use crate::config::{ConfigPath, Format};
+
+    const BACKEND: &str = "secret:\n  foo:\n    type: test\n    replacement: bar\n";
+
+    fn config_file(text: &str) -> tempfile::NamedTempFile {
+        let mut file = tempfile::Builder::new().suffix(".yaml").tempfile().unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        file
+    }
+
+    fn paths(file: &tempfile::NamedTempFile) -> Vec<ConfigPath> {
+        vec![ConfigPath::File(
+            file.path().to_path_buf(),
+            Some(Format::Yaml),
+        )]
+    }
+
+    fn build_errors(file: &tempfile::NamedTempFile, options: LoadOptions) -> Vec<String> {
+        let mut builder = load_builder_from_paths(&paths(file), options).unwrap();
+        builder.allow_empty = true;
+        builder.build().err().unwrap_or_default()
+    }
+
+    #[test]
+    fn placeholder_is_refused_before_any_backend_is_asked_when_secrets_disabled() {
+        let file = config_file(&format!("{BACKEND}data_dir: \"/tmp/SECRET[foo.baz]\"\n"));
+        assert_eq!(
+            load_secret_backends_from_paths(&paths(&file), LoadOptions::default()).err(),
+            Some(vec![
+                "Secrets are disabled. placeholder = \"SECRET[foo.baz]\"".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn backend_block_is_refused_even_without_placeholders_when_secrets_disabled() {
+        let file = config_file(BACKEND);
+        assert_eq!(
+            build_errors(&file, LoadOptions::default()),
+            vec!["Secrets are disabled. backend = \"foo\"".to_string()]
+        );
+    }
+
+    #[test]
+    fn backend_block_and_placeholder_load_when_secrets_enabled() {
+        let file = config_file(&format!("{BACKEND}data_dir: \"/tmp/SECRET[foo.baz]\"\n"));
+        let options = LoadOptions::from_flags(false, true);
+        assert_eq!(
+            load_secret_backends_from_paths(&paths(&file), options)
+                .map(|loader| loader.has_secrets_to_retrieve()),
+            Ok(true)
+        );
+        assert_eq!(build_errors(&file, options), Vec::<String>::new());
     }
 }

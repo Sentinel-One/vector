@@ -45,8 +45,8 @@ pub use enrichment_table::{EnrichmentTableConfig, EnrichmentTableOuter};
 pub use format::{Format, FormatHint};
 pub use loading::{
     load, load_builder_from_paths, load_from_paths, load_from_paths_with_provider_and_secrets,
-    load_from_str, load_source_from_paths, merge_path_lists, process_paths, COLLECTOR,
-    CONFIG_PATHS,
+    load_from_str, load_source_from_paths, merge_path_lists, process_paths, LoadOptions,
+    SecretsAccess, COLLECTOR, CONFIG_PATHS,
 };
 pub use provider::ProviderConfig;
 pub use secret::SecretBackend;
@@ -113,6 +113,9 @@ pub struct Config {
     /// Settable only by whoever starts the process (`--enable-local`), never from config.
     #[serde(skip)]
     pub local_access: LocalAccess,
+    /// Settable only by whoever starts the process (`--enable-secrets`), never from config.
+    #[serde(skip)]
+    pub secrets: SecretsAccess,
 }
 
 impl Config {

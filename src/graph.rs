@@ -53,6 +53,11 @@ pub struct Opts {
     /// environment variable fails to load.
     #[arg(long)]
     pub enable_interpolation: bool,
+
+    /// Allow secrets in config, as `--enable-secrets` does for a running Vector. Without it,
+    /// config that uses secrets fails to load.
+    #[arg(long)]
+    pub enable_secrets: bool,
 }
 
 impl Opts {
@@ -93,7 +98,7 @@ pub(crate) fn cmd(opts: &Opts) -> exitcode::ExitCode {
 
     let config = match config::load_from_paths(
         &paths,
-        config::ConfigInterpolation::from_flag(opts.enable_interpolation),
+        config::LoadOptions::from_flags(opts.enable_interpolation, opts.enable_secrets),
     ) {
         Ok(config) => config,
         Err(errs) => {

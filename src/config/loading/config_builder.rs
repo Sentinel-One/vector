@@ -6,29 +6,29 @@ use toml::value::Table;
 use super::{deserialize_table, loader, prepare_input, secret};
 use super::{ComponentHint, Process};
 use crate::config::{
-    ComponentKey, ConfigBuilder, ConfigInterpolation, EnrichmentTableOuter, SinkOuter, SourceOuter,
+    ComponentKey, ConfigBuilder, EnrichmentTableOuter, LoadOptions, SinkOuter, SourceOuter,
     TestDefinition, TransformOuter,
 };
 
 pub struct ConfigBuilderLoader {
     builder: ConfigBuilder,
     secrets: Option<HashMap<String, String>>,
-    interpolation: ConfigInterpolation,
+    load_options: LoadOptions,
 }
 
 impl ConfigBuilderLoader {
-    pub fn new(interpolation: ConfigInterpolation) -> Self {
+    pub fn new(load_options: LoadOptions) -> Self {
         Self {
-            builder: ConfigBuilder::default(),
+            builder: ConfigBuilder {
+                secrets: load_options.secrets,
+                ..ConfigBuilder::default()
+            },
             secrets: None,
-            interpolation,
+            load_options,
         }
     }
 
-    pub fn with_secrets(
-        secrets: HashMap<String, String>,
-        interpolation: ConfigInterpolation,
-    ) -> Self {
+    pub fn with_secrets(secrets: HashMap<String, String>, load_options: LoadOptions) -> Self {
         // Secret values are spliced into the text before env interpolation runs on the parsed
         // config, so a `$` in one is escaped to keep it from being read as a variable reference.
         let secrets = secrets
@@ -36,9 +36,12 @@ impl ConfigBuilderLoader {
             .map(|(key, value)| (key, value.replace('$', "$$")))
             .collect();
         Self {
-            builder: ConfigBuilder::default(),
+            builder: ConfigBuilder {
+                secrets: load_options.secrets,
+                ..ConfigBuilder::default()
+            },
             secrets: Some(secrets),
-            interpolation,
+            load_options,
         }
     }
 }
@@ -56,7 +59,7 @@ impl Process for ConfigBuilderLoader {
     }
 
     fn interpolate_env(&self, table: Table) -> Result<Table, Vec<String>> {
-        self.interpolation.apply(table)
+        self.load_options.apply(table)
     }
 
     /// Merge a TOML `Table` with a `ConfigBuilder`. Component types extend specific keys.

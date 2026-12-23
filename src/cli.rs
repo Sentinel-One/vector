@@ -269,6 +269,14 @@ pub struct RootOpts {
     /// pipeline config cannot grant itself access to the process environment.
     #[arg(long)]
     pub enable_interpolation: bool,
+
+    /// Allow secrets in config: `secret` backends and `SECRET[backend.key]` placeholders.
+    ///
+    /// Without it, config that uses either fails to load, before any backend runs. It is a start
+    /// option, with no environment variable, so that pipeline config cannot grant itself a
+    /// backend that runs commands, reads host files or uses the process's cloud credentials.
+    #[arg(long)]
+    pub enable_secrets: bool,
 }
 
 impl RootOpts {

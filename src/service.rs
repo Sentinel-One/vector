@@ -58,6 +58,10 @@ struct InstallOpts {
     /// Run the service with `--enable-interpolation`, and check its config that way.
     #[arg(long)]
     enable_interpolation: bool,
+
+    /// Run the service with `--enable-secrets`, and check its config that way.
+    #[arg(long)]
+    enable_secrets: bool,
 }
 
 impl InstallOpts {
@@ -68,8 +72,9 @@ impl InstallOpts {
 
         let current_exe = ::std::env::current_exe().unwrap();
         let config_paths = self.config_paths_with_formats();
-        let interpolation = config::ConfigInterpolation::from_flag(self.enable_interpolation);
-        let arguments = create_service_arguments(&config_paths, interpolation).unwrap();
+        let load_options =
+            config::LoadOptions::from_flags(self.enable_interpolation, self.enable_secrets);
+        let arguments = create_service_arguments(&config_paths, load_options).unwrap();
 
         ServiceInfo {
             name: OsString::from(service_name),
@@ -256,10 +261,10 @@ fn control_service(service: &ServiceInfo, action: ControlAction) -> exitcode::Ex
 
 fn create_service_arguments(
     config_paths: &[config::ConfigPath],
-    interpolation: config::ConfigInterpolation,
+    load_options: config::LoadOptions,
 ) -> Option<Vec<OsString>> {
     let config_paths = config::process_paths(config_paths)?;
-    match config::load_from_paths(&config_paths, interpolation) {
+    match config::load_from_paths(&config_paths, load_options) {
         Ok(_) => Some(
             config_paths
                 .iter()
@@ -277,12 +282,7 @@ fn create_service_arguments(
                         vec![OsString::from("--config-dir"), path.as_os_str().into()]
                     }
                 })
-                .chain(match interpolation {
-                    config::ConfigInterpolation::Enabled => {
-                        Some(OsString::from("--enable-interpolation"))
-                    }
-                    config::ConfigInterpolation::Disabled => None,
-                })
+                .chain(load_options.start_options().into_iter().map(OsString::from))
                 .collect::<Vec<OsString>>(),
         ),
         Err(errs) => {
