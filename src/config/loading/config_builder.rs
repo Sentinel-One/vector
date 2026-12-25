@@ -6,33 +6,48 @@ use toml::value::Table;
 use super::{deserialize_table, loader, prepare_input, secret};
 use super::{ComponentHint, Process};
 use crate::config::{
-    ComponentKey, ConfigBuilder, EnrichmentTableOuter, SinkOuter, SourceOuter, TestDefinition,
-    TransformOuter,
+    ComponentKey, ConfigBuilder, EnrichmentTableOuter, LoadOptions, SinkOuter, SourceOuter,
+    TestDefinition, TransformOuter,
 };
 
 pub struct ConfigBuilderLoader {
     builder: ConfigBuilder,
     secrets: Option<HashMap<String, String>>,
+    load_options: LoadOptions,
 }
 
 impl ConfigBuilderLoader {
-    pub fn new() -> Self {
+    pub fn new(load_options: LoadOptions) -> Self {
         Self {
-            builder: ConfigBuilder::default(),
+            builder: ConfigBuilder {
+                secrets: load_options.secrets,
+                ..ConfigBuilder::default()
+            },
             secrets: None,
+            load_options,
         }
     }
 
-    pub fn with_secrets(secrets: HashMap<String, String>) -> Self {
+    pub fn with_secrets(secrets: HashMap<String, String>, load_options: LoadOptions) -> Self {
+        // Secret values are spliced into the text before env interpolation runs on the parsed
+        // config, so a `$` in one is escaped to keep it from being read as a variable reference.
+        let secrets = secrets
+            .into_iter()
+            .map(|(key, value)| (key, value.replace('$', "$$")))
+            .collect();
         Self {
-            builder: ConfigBuilder::default(),
+            builder: ConfigBuilder {
+                secrets: load_options.secrets,
+                ..ConfigBuilder::default()
+            },
             secrets: Some(secrets),
+            load_options,
         }
     }
 }
 
 impl Process for ConfigBuilderLoader {
-    /// Prepares input for a `ConfigBuilder` by interpolating environment variables.
+    /// Prepares input for a `ConfigBuilder` by interpolating secrets.
     fn prepare<R: Read>(&mut self, input: R) -> Result<String, Vec<String>> {
         let prepared_input = prepare_input(input)?;
         let prepared_input = self
@@ -41,6 +56,10 @@ impl Process for ConfigBuilderLoader {
             .map(|s| secret::interpolate(&prepared_input, s))
             .unwrap_or(Ok(prepared_input))?;
         Ok(prepared_input)
+    }
+
+    fn interpolate_env(&self, table: Table) -> Result<Table, Vec<String>> {
+        self.load_options.apply(table)
     }
 
     /// Merge a TOML `Table` with a `ConfigBuilder`. Component types extend specific keys.

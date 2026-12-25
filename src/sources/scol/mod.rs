@@ -23,7 +23,7 @@ impl SourceConfig for Config {
         let chkptr = cx.checkpoint_accessor().await;
         let src = self
             .clone()
-            .build_source(cx.out, cx.shutdown, chkptr, lns, cx.globals.ops_limits)
+            .build_source(cx.out, cx.shutdown, chkptr, lns, cx.globals.ops_limits, cx.local_access)
             .map(|r| match r {
                 Ok(_) => Ok(()),
                 Err(e) => {
@@ -75,12 +75,15 @@ mod tests {
     use scol::test_scenarios as s;
     use vector_common::await_result;
     use vector_common::limits::OperationalLimits;
-    use vector_lib::config::LogNamespace;
+    use vector_lib::config::{LocalAccess, LogNamespace};
     use vector_lib::event::Event;
     use vector_lib::shutdown::ShutdownSignal;
     use vector_lib::{chkpts::Store, Result};
 
-    use crate::SourceSender;
+    use crate::{
+        config::{SourceConfig, SourceContext},
+        SourceSender,
+    };
 
     type CheckpointStore = Box<dyn Store>;
 
@@ -104,6 +107,7 @@ mod tests {
                 chkptr,
                 LogNamespace::Legacy,
                 OperationalLimits::default(),
+                LocalAccess::Enabled,
             ));
             let evts = Box::pin(rx.take(n_evts as usize).collect::<Vec<_>>());
 
@@ -125,9 +129,46 @@ mod tests {
         .await
     }
 
+    /// Builds through `SourceConfig::build`, so the context's `local_access` reaches the engine.
+    async fn run_with_local_access(
+        config: String,
+        n_evts: usize,
+        local_access: LocalAccess,
+    ) -> Result<Vec<Event>> {
+        let (tx, rx) = SourceSender::new_test();
+        let (trigger, signal, _) = ShutdownSignal::new_wired();
+        let mut cx = SourceContext::new_test(tx, None);
+        cx.shutdown = signal;
+        cx.local_access = local_access;
+        let config: Config = toml::from_str(&config).unwrap();
+        let src = SourceConfig::build(&config, cx).await?;
+        let evts = Box::pin(rx.take(n_evts).collect::<Vec<_>>());
+
+        match await_result!(future::select(src, evts), Duration::from_secs(5)) {
+            Right((evts, src)) => {
+                trigger.cancel();
+                src.await.expect("Source did not stop cleanly");
+                Ok(evts)
+            }
+            Left((result, _)) => {
+                panic!("Source stopped before emitting {n_evts} events: {result:?}")
+            }
+        }
+    }
+
     #[tokio::test]
     async fn test_basic_event_gen() {
         s::test_basic_event_gen(run).await;
+    }
+
+    #[tokio::test]
+    async fn test_local_access_enabled() {
+        s::test_local_access_enabled(run_with_local_access).await;
+    }
+
+    #[tokio::test]
+    async fn test_local_access_disabled() {
+        s::test_local_access_disabled(run_with_local_access).await;
     }
 
     #[test]

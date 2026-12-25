@@ -1,7 +1,7 @@
 use enum_dispatch::enum_dispatch;
 use vector_lib::configurable::NamedComponent;
 
-use crate::{providers::BuildResult, signal};
+use crate::{config::LoadOptions, providers::BuildResult, signal};
 
 /// Generalized interface for constructing a configuration from a provider.
 #[enum_dispatch]
@@ -18,5 +18,12 @@ pub trait ProviderConfig: NamedComponent + core::fmt::Debug + Send + Sync {
     ///
     /// If an error occurs while building a configuration, an error variant explaining the
     /// issue is returned.
-    async fn build(&mut self, signal_handler: &mut signal::SignalHandler) -> BuildResult;
+    ///
+    /// `interpolation` applies to every configuration the provider fetches, including later ones
+    /// it sends for reload.
+    async fn build(
+        &mut self,
+        signal_handler: &mut signal::SignalHandler,
+        load_options: LoadOptions,
+    ) -> BuildResult;
 }

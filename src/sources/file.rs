@@ -413,6 +413,7 @@ impl_generate_config_from_default!(FileConfig);
 #[typetag::serde(name = "file")]
 impl SourceConfig for FileConfig {
     async fn build(&self, cx: SourceContext) -> crate::Result<super::Source> {
+        cx.local_access.require("`file` source")?;
         // add the source name as a subdir, so that multiple sources can
         // operate within the same given data_dir (e.g. the global one)
         // without the file servers' checkpointers interfering with each

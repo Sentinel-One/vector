@@ -594,7 +594,8 @@ impl WindowsEventLogSource {
 #[async_trait]
 #[typetag::serde(name = "windows_event_log")]
 impl SourceConfig for WindowsEventLogConfig {
-    async fn build(&self, _cx: SourceContext) -> crate::Result<super::Source> {
+    async fn build(&self, cx: SourceContext) -> crate::Result<super::Source> {
+        cx.local_access.require("`windows_event_log` source")?;
         #[cfg(not(windows))]
         {
             Err("The windows_event_log source is only supported on Windows.".into())

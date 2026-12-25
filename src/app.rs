@@ -18,7 +18,7 @@ use crate::extra_context::ExtraContext;
 use crate::{api, internal_events::ApiStarted};
 use crate::{
     cli::{handle_config_errors, LogFormat, Opts, RootOpts, WatchConfigMethod},
-    config::{self, Config, ConfigPath},
+    config::{self, Config, ConfigPath, LoadOptions, LocalAccess},
     heartbeat,
     internal_events::{VectorConfigLoadError, VectorQuit, VectorStarted, VectorStopped},
     signal::{SignalHandler, SignalPair, SignalRx, SignalTo},
@@ -84,6 +84,8 @@ impl ApplicationConfig {
             opts.allow_empty_config,
             graceful_shutdown_duration,
             opts.allow_component_limit_overrides,
+            LocalAccess::from_flag(opts.enable_local),
+            LoadOptions::from_flags(opts.enable_interpolation, opts.enable_secrets),
             signal_handler,
         )
         .await?;
@@ -287,6 +289,11 @@ impl Application {
             topology_controller,
             allow_empty_config: root_opts.allow_empty_config,
             allow_component_limit_overrides: root_opts.allow_component_limit_overrides,
+            local_access: LocalAccess::from_flag(root_opts.enable_local),
+            load_options: LoadOptions::from_flags(
+                root_opts.enable_interpolation,
+                root_opts.enable_secrets,
+            ),
         })
     }
 }
@@ -299,6 +306,8 @@ pub struct StartedApplication {
     pub topology_controller: SharedTopologyController,
     pub allow_empty_config: bool,
     pub allow_component_limit_overrides: bool,
+    pub local_access: LocalAccess,
+    pub load_options: LoadOptions,
 }
 
 impl StartedApplication {
@@ -315,6 +324,8 @@ impl StartedApplication {
             internal_topologies,
             allow_empty_config,
             allow_component_limit_overrides,
+            local_access,
+            load_options,
         } = self;
 
         let mut graceful_crash = UnboundedReceiverStream::new(graceful_crash_receiver);
@@ -332,6 +343,8 @@ impl StartedApplication {
                     &mut signal_handler,
                     allow_empty_config,
                     allow_component_limit_overrides,
+                    local_access,
+                    load_options,
                 ).await {
                     break signal;
                 },
@@ -361,10 +374,14 @@ async fn handle_signal(
     signal_handler: &mut SignalHandler,
     allow_empty_config: bool,
     allow_component_limit_overrides: bool,
+    local_access: LocalAccess,
+    load_options: LoadOptions,
 ) -> Option<SignalTo> {
     match signal {
-        Ok(SignalTo::ReloadFromConfigBuilder(config_builder)) => {
+        Ok(SignalTo::ReloadFromConfigBuilder(mut config_builder)) => {
             let topology_controller = topology_controller.lock().await;
+            config_builder.local_access = local_access;
+            config_builder.secrets = load_options.secrets;
             reload_config_from_result(topology_controller, config_builder.build()).await
         }
         Ok(SignalTo::ReloadFromDisk) => {
@@ -381,6 +398,8 @@ async fn handle_signal(
                 signal_handler,
                 allow_empty_config,
                 allow_component_limit_overrides,
+                local_access,
+                load_options,
             )
             .await;
 
@@ -528,6 +547,8 @@ pub async fn load_configs(
     allow_empty_config: bool,
     graceful_shutdown_duration: Option<Duration>,
     allow_component_limit_overrides: bool,
+    local_access: LocalAccess,
+    load_options: LoadOptions,
     signal_handler: &mut SignalHandler,
 ) -> Result<Config, ExitCode> {
     let config_paths = config::process_paths(config_paths).ok_or(exitcode::CONFIG)?;
@@ -556,6 +577,8 @@ pub async fn load_configs(
         signal_handler,
         allow_empty_config,
         allow_component_limit_overrides,
+        local_access,
+        load_options,
     )
     .await
     .map_err(handle_config_errors)?;

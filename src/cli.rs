@@ -251,6 +251,32 @@ pub struct RootOpts {
     /// a ceiling set by whoever runs Vector cannot be lifted by editing pipeline config.
     #[arg(long, env = "VECTOR_ALLOW_COMPONENT_LIMIT_OVERRIDES")]
     pub allow_component_limit_overrides: bool,
+
+    /// Allow components that use the local host: reading or writing local files, running
+    /// commands, and Unix sockets (e.g. the `file` and `exec` sources, the `file` sink, and the
+    /// Unix modes of `socket`).
+    ///
+    /// Without it, such components fail to build, so Vector refuses to start or rejects the reload.
+    /// It is a start option, with no environment variable, so that neither pipeline config nor
+    /// anything that sets the process environment can grant it.
+    #[arg(long)]
+    pub enable_local: bool,
+
+    /// Interpolate environment variables (`$VAR`, `${VAR}`) into config.
+    ///
+    /// Without it, config that references an environment variable fails to load. `$$` still
+    /// stands for a literal `$`. It is a start option, with no environment variable, so that
+    /// pipeline config cannot grant itself access to the process environment.
+    #[arg(long)]
+    pub enable_interpolation: bool,
+
+    /// Allow secrets in config: `secret` backends and `SECRET[backend.key]` placeholders.
+    ///
+    /// Without it, config that uses either fails to load, before any backend runs. It is a start
+    /// option, with no environment variable, so that pipeline config cannot grant itself a
+    /// backend that runs commands, reads host files or uses the process's cloud credentials.
+    #[arg(long)]
+    pub enable_secrets: bool,
 }
 
 impl RootOpts {

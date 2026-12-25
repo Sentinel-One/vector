@@ -7,7 +7,7 @@ use colored::*;
 use exitcode::ExitCode;
 
 use crate::{
-    config::{self, Config, ConfigDiff},
+    config::{self, Config, ConfigDiff, LoadOptions, LocalAccess},
     extra_context::ExtraContext,
     topology::{self, builder::TopologyPieces},
 };
@@ -37,6 +37,25 @@ pub struct Opts {
     /// intend to make.
     #[arg(long, env = "VECTOR_ALLOW_COMPONENT_LIMIT_OVERRIDES")]
     pub allow_component_limit_overrides: bool,
+
+    /// Validate as though Vector were started with `--enable-local`.
+    ///
+    /// Without this, components that use the local host (local files, commands, Unix sockets) fail
+    /// validation, because that is what a default run does.
+    #[arg(long)]
+    pub enable_local: bool,
+
+    /// Validate as though Vector were started with `--enable-interpolation`.
+    ///
+    /// Without this, config that references an environment variable fails validation.
+    #[arg(long)]
+    pub enable_interpolation: bool,
+
+    /// Validate as though Vector were started with `--enable-secrets`.
+    ///
+    /// Without this, config that uses secrets fails validation.
+    #[arg(long)]
+    pub enable_secrets: bool,
 
     /// Vector config files in TOML format to validate.
     #[arg(
@@ -158,12 +177,16 @@ pub fn validate_config(opts: &Opts, fmt: &mut Formatter) -> Option<Config> {
         fmt.title(format!("Failed to load {:?}", &paths_list));
         fmt.sub_error(errors);
     };
-    let mut builder = config::load_builder_from_paths(&paths)
-        .map_err(&mut report_error)
-        .ok()?;
+    let mut builder = config::load_builder_from_paths(
+        &paths,
+        LoadOptions::from_flags(opts.enable_interpolation, opts.enable_secrets),
+    )
+    .map_err(&mut report_error)
+    .ok()?;
     // Not a config key, so it has to be applied here rather than read from the file. Without it
     // `validate` would describe a default run even when asked about a permissive one.
     builder.allow_component_limit_overrides = opts.allow_component_limit_overrides;
+    builder.local_access = LocalAccess::from_flag(opts.enable_local);
     config::init_log_schema(builder.global.log_schema.clone(), true);
 
     // Build

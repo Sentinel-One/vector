@@ -35,7 +35,8 @@ pub mod config {
     pub use vector_common::config::Resource;
     pub use vector_core::config::{
         clone_input_definitions, init_log_schema, init_telemetry, log_schema, proxy, telemetry,
-        AcknowledgementsConfig, DataType, GlobalOptions, Input, LegacyKey, LogNamespace, LogSchema,
+        AcknowledgementsConfig, DataType, GlobalOptions, Input, LegacyKey, LocalAccess, LocalAccessDenied,
+        LogNamespace, LogSchema,
         OutputId, SourceAcknowledgementsConfig, SourceOutput, Tags, Telemetry, TransformOutput,
         TimePrecision, TimestampFormat, TimestampResolutionError,
         MEMORY_BUFFER_DEFAULT_MAX_EVENTS,

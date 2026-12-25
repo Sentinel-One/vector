@@ -57,7 +57,13 @@ pub fn compile(mut builder: ConfigBuilder) -> Result<(Config, Vec<String>), Vec<
         graceful_shutdown_duration,
         allow_empty: _,
         allow_component_limit_overrides,
+        local_access,
+        secrets,
     } = builder;
+
+    if let Err(secret_errors) = secrets.check_backends(secret.keys()) {
+        errors.extend(secret_errors);
+    }
 
     let graph = match Graph::new(&sources, &transforms, &sinks, schema) {
         Ok(graph) => graph,
@@ -111,6 +117,8 @@ pub fn compile(mut builder: ConfigBuilder) -> Result<(Config, Vec<String>), Vec<
             secret,
             graceful_shutdown_duration,
             allow_component_limit_overrides,
+            local_access,
+            secrets,
         };
 
         config.propagate_acknowledgements()?;

@@ -168,6 +168,7 @@ impl SourceConfig for SocketConfig {
             }
             #[cfg(unix)]
             Mode::UnixDatagram(config) => {
+                cx.local_access.require("`socket` source in `unix_datagram` mode")?;
                 let log_namespace = cx.log_namespace(config.log_namespace);
                 let decoding = config.decoding.clone();
                 let framing = config
@@ -181,6 +182,7 @@ impl SourceConfig for SocketConfig {
             }
             #[cfg(unix)]
             Mode::UnixStream(config) => {
+                cx.local_access.require("`socket` source in `unix_stream` mode")?;
                 let log_namespace = cx.log_namespace(config.log_namespace);
 
                 let decoding = config.decoding().clone();
@@ -1070,6 +1072,7 @@ mod test {
                 Default::default(),
                 HashMap::default(),
                 Default::default(),
+                vector_lib::config::LocalAccess::Enabled,
                 Arc::new(tokio::sync::Mutex::new(None))))
             .await
             .unwrap();

@@ -12,7 +12,7 @@ use vector_lib::configurable::{
     configurable_component, Configurable, GenerateError, Metadata, NamedComponent,
 };
 use vector_lib::{
-    config::{AcknowledgementsConfig, GlobalOptions, Input},
+    config::{AcknowledgementsConfig, GlobalOptions, Input, LocalAccess},
     id::Inputs,
     sink::VectorSink,
 };
@@ -262,6 +262,8 @@ pub struct SinkContext {
     /// used to pass shared settings or other data from outside the components.
     pub extra_context: ExtraContext,
 
+    pub local_access: LocalAccess,
+
     /// Counts this sink's `component_sent_bytes_total`. The topology builder creates it and keeps it
     /// for the sink's lifetime; a sink clones it from here in `SinkConfig::build`.
     pub bytes_sent: Counter,
@@ -277,6 +279,7 @@ impl Default for SinkContext {
             app_name: crate::get_app_name().to_string(),
             app_name_slug: crate::get_slugified_app_name(),
             extra_context: Default::default(),
+            local_access: LocalAccess::default(),
             bytes_sent: counter!("component_sent_bytes_total"),
         }
     }

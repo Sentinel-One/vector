@@ -38,8 +38,8 @@ use super::{compiler::expand_globs, graph::Graph, transform::get_transform_outpu
 use crate::{
     conditions::Condition,
     config::{
-        self, loading, ComponentKey, Config, ConfigBuilder, ConfigPath, SinkOuter, SourceOuter,
-        TestDefinition, TestInput, TestInputValue, TestOutput,
+        self, loading, ComponentKey, Config, ConfigBuilder, ConfigPath, LoadOptions, SinkOuter,
+        SourceOuter, TestDefinition, TestInput, TestInputValue, TestOutput,
     },
     event::{Event, EventMetadata, LogEvent, Value},
     signal,
@@ -90,26 +90,29 @@ impl UnitTest {
 fn init_log_schema_from_paths(
     config_paths: &[ConfigPath],
     deny_if_set: bool,
+    load_options: LoadOptions,
 ) -> Result<(), Vec<String>> {
-    let builder = config::loading::load_builder_from_paths(config_paths)?;
+    let builder = config::loading::load_builder_from_paths(config_paths, load_options)?;
     vector_lib::config::init_log_schema(builder.global.log_schema, deny_if_set);
     Ok(())
 }
 
 pub async fn build_unit_tests_main(
     paths: &[ConfigPath],
+    load_options: LoadOptions,
     signal_handler: &mut signal::SignalHandler,
 ) -> Result<Vec<UnitTest>, Vec<String>> {
-    init_log_schema_from_paths(paths, false)?;
-    let mut secrets_backends_loader = loading::load_secret_backends_from_paths(paths)?;
+    init_log_schema_from_paths(paths, false, load_options)?;
+    let mut secrets_backends_loader =
+        loading::load_secret_backends_from_paths(paths, load_options)?;
     let config_builder = if secrets_backends_loader.has_secrets_to_retrieve() {
         let resolved_secrets = secrets_backends_loader
             .retrieve(&mut signal_handler.subscribe())
             .await
             .map_err(|e| vec![e])?;
-        loading::load_builder_from_paths_with_secrets(paths, resolved_secrets)?
+        loading::load_builder_from_paths_with_secrets(paths, resolved_secrets, load_options)?
     } else {
-        loading::load_builder_from_paths(paths)?
+        loading::load_builder_from_paths(paths, load_options)?
     };
 
     build_unit_tests(config_builder).await

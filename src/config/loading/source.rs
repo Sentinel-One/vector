@@ -27,6 +27,11 @@ impl Process for SourceLoader {
         Ok(source_string)
     }
 
+    /// Leaves environment variable references as written, to preserve the original config.
+    fn interpolate_env(&self, table: Table) -> Result<Table, Vec<String>> {
+        Ok(table)
+    }
+
     /// Merge values by combining with the internal TOML `Table`.
     fn merge(&mut self, table: Table, _hint: Option<ComponentHint>) -> Result<(), Vec<String>> {
         merge_into_table(&mut self.table, table).map_err(|e| vec![e.to_string()])

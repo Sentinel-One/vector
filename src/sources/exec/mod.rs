@@ -252,6 +252,7 @@ impl ExecConfig {
 #[typetag::serde(name = "exec")]
 impl SourceConfig for ExecConfig {
     async fn build(&self, cx: SourceContext) -> crate::Result<super::Source> {
+        cx.local_access.require("`exec` source")?;
         self.validate()?;
         let hostname = get_hostname();
         let log_namespace = cx.log_namespace(self.log_namespace);

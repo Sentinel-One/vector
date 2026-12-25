@@ -388,6 +388,7 @@ impl<'a> Builder<'a> {
                 self.config.schema,
                 schema_definitions,
                 self.extra_context.clone(),
+                self.config.local_access,
                 chkpt_store.clone());
             let source = source.inner.build(context).await;
             let server = match source {
@@ -643,6 +644,7 @@ impl<'a> Builder<'a> {
                 app_name: crate::get_app_name().to_string(),
                 app_name_slug: crate::get_slugified_app_name(),
                 extra_context: self.extra_context.clone(),
+                local_access: self.config.local_access,
                 bytes_sent: counter!("component_sent_bytes_total"),
             };
 

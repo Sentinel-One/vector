@@ -47,6 +47,17 @@ pub struct Opts {
         value_delimiter(',')
     )]
     pub config_dirs: Vec<PathBuf>,
+
+    /// Interpolate environment variables (`$VAR`, `${VAR}`) into config, as
+    /// `--enable-interpolation` does for a running Vector. Without it, config that references an
+    /// environment variable fails to load.
+    #[arg(long)]
+    pub enable_interpolation: bool,
+
+    /// Allow secrets in config, as `--enable-secrets` does for a running Vector. Without it,
+    /// config that uses secrets fails to load.
+    #[arg(long)]
+    pub enable_secrets: bool,
 }
 
 impl Opts {
@@ -85,7 +96,10 @@ pub(crate) fn cmd(opts: &Opts) -> exitcode::ExitCode {
         None => return exitcode::CONFIG,
     };
 
-    let config = match config::load_from_paths(&paths) {
+    let config = match config::load_from_paths(
+        &paths,
+        config::LoadOptions::from_flags(opts.enable_interpolation, opts.enable_secrets),
+    ) {
         Ok(config) => config,
         Err(errs) => {
             #[allow(clippy::print_stderr)]
