@@ -55,9 +55,9 @@ struct InstallOpts {
     )]
     config_dirs: Vec<PathBuf>,
 
-    /// Run the service with `--enable-interpolation`, and check its config that way.
-    #[arg(long)]
-    enable_interpolation: bool,
+    /// Run the service with this `--enable-interpolation`, and check its config that way.
+    #[arg(long, value_name = "REGEX", require_equals = true)]
+    enable_interpolation: Option<config::EnvNamePattern>,
 
     /// Run the service with `--enable-secrets`, and check its config that way.
     #[arg(long)]
@@ -73,7 +73,7 @@ impl InstallOpts {
         let current_exe = ::std::env::current_exe().unwrap();
         let config_paths = self.config_paths_with_formats();
         let load_options =
-            config::LoadOptions::from_flags(self.enable_interpolation, self.enable_secrets);
+            config::LoadOptions::from_flags(self.enable_interpolation.clone(), self.enable_secrets);
         let arguments = create_service_arguments(&config_paths, load_options).unwrap();
 
         ServiceInfo {
@@ -264,7 +264,7 @@ fn create_service_arguments(
     load_options: config::LoadOptions,
 ) -> Option<Vec<OsString>> {
     let config_paths = config::process_paths(config_paths)?;
-    match config::load_from_paths(&config_paths, load_options) {
+    match config::load_from_paths(&config_paths, load_options.clone()) {
         Ok(_) => Some(
             config_paths
                 .iter()

@@ -155,7 +155,7 @@ fn poll_http(
         loop {
             interval.tick().await;
 
-            match http_request_to_config_builder(&url, tls_options.as_ref(), &headers, &proxy, load_options).await {
+            match http_request_to_config_builder(&url, tls_options.as_ref(), &headers, &proxy, load_options.clone()).await {
                 Ok(config_builder) => yield signal::SignalTo::ReloadFromConfigBuilder(config_builder),
                 Err(_) => {},
             };
@@ -189,7 +189,7 @@ impl ProviderConfig for HttpConfig {
             tls_options.as_ref(),
             &request.headers,
             &proxy,
-            load_options,
+            load_options.clone(),
         )
         .await?;
 

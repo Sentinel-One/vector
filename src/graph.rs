@@ -48,11 +48,11 @@ pub struct Opts {
     )]
     pub config_dirs: Vec<PathBuf>,
 
-    /// Interpolate environment variables (`$VAR`, `${VAR}`) into config, as
-    /// `--enable-interpolation` does for a running Vector. Without it, config that references an
-    /// environment variable fails to load.
-    #[arg(long)]
-    pub enable_interpolation: bool,
+    /// Interpolate environment variables (`$VAR`, `${VAR}`) whose whole name matches this regex
+    /// into config, as `--enable-interpolation` does for a running Vector. Config that references
+    /// any other environment variable fails to load.
+    #[arg(long, value_name = "REGEX", require_equals = true)]
+    pub enable_interpolation: Option<config::EnvNamePattern>,
 
     /// Allow secrets in config, as `--enable-secrets` does for a running Vector. Without it,
     /// config that uses secrets fails to load.
@@ -98,7 +98,7 @@ pub(crate) fn cmd(opts: &Opts) -> exitcode::ExitCode {
 
     let config = match config::load_from_paths(
         &paths,
-        config::LoadOptions::from_flags(opts.enable_interpolation, opts.enable_secrets),
+        config::LoadOptions::from_flags(opts.enable_interpolation.clone(), opts.enable_secrets),
     ) {
         Ok(config) => config,
         Err(errs) => {

@@ -262,13 +262,14 @@ pub struct RootOpts {
     #[arg(long)]
     pub enable_local: bool,
 
-    /// Interpolate environment variables (`$VAR`, `${VAR}`) into config.
+    /// Interpolate environment variables (`$VAR`, `${VAR}`) whose whole name matches this regex
+    /// into config, e.g. `--enable-interpolation='FOO_.+|BAR'`, or `'.+'` for all.
     ///
-    /// Without it, config that references an environment variable fails to load. `$$` still
+    /// Config that references any other environment variable fails to load. `$$` still
     /// stands for a literal `$`. It is a start option, with no environment variable, so that
     /// pipeline config cannot grant itself access to the process environment.
-    #[arg(long)]
-    pub enable_interpolation: bool,
+    #[arg(long, value_name = "REGEX", require_equals = true)]
+    pub enable_interpolation: Option<config::EnvNamePattern>,
 
     /// Allow secrets in config: `secret` backends and `SECRET[backend.key]` placeholders.
     ///
@@ -461,6 +462,25 @@ mod tests {
                 .root
                 .allow_component_limit_overrides
         );
+    }
+
+    #[test]
+    fn enable_interpolation_takes_a_name_pattern_only_after_an_equals_sign() {
+        let pattern = parse(&["vector", "--enable-interpolation=FOO_.+|BAR"])
+            .root
+            .enable_interpolation;
+        assert_eq!(
+            pattern.as_ref().map(|names| names.as_str()),
+            Some("FOO_.+|BAR")
+        );
+        for args in [
+            &["vector", "--enable-interpolation"][..],
+            &["vector", "--enable-interpolation", "validate"],
+            &["vector", "--enable-interpolation="],
+            &["vector", "--enable-interpolation=FOO_("],
+        ] {
+            assert!(Opts::try_parse_from(args).is_err(), "{args:?}");
+        }
     }
 
     /// `validate` takes it as its own option, so it can be written after the subcommand the way

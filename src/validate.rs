@@ -45,11 +45,11 @@ pub struct Opts {
     #[arg(long)]
     pub enable_local: bool,
 
-    /// Validate as though Vector were started with `--enable-interpolation`.
+    /// Validate as though Vector were started with this `--enable-interpolation`.
     ///
-    /// Without this, config that references an environment variable fails validation.
-    #[arg(long)]
-    pub enable_interpolation: bool,
+    /// Config that references an environment variable it does not match fails validation.
+    #[arg(long, value_name = "REGEX", require_equals = true)]
+    pub enable_interpolation: Option<config::EnvNamePattern>,
 
     /// Validate as though Vector were started with `--enable-secrets`.
     ///
@@ -179,7 +179,7 @@ pub fn validate_config(opts: &Opts, fmt: &mut Formatter) -> Option<Config> {
     };
     let mut builder = config::load_builder_from_paths(
         &paths,
-        LoadOptions::from_flags(opts.enable_interpolation, opts.enable_secrets),
+        LoadOptions::from_flags(opts.enable_interpolation.clone(), opts.enable_secrets),
     )
     .map_err(&mut report_error)
     .ok()?;

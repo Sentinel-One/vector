@@ -21,8 +21,8 @@ use toml::value::Table;
 use vector_lib::configurable::NamedComponent;
 
 use super::{
-    builder::ConfigBuilder, format, validation, Config, ConfigInterpolation, ConfigPath, Format,
-    FormatHint,
+    builder::ConfigBuilder, format, validation, Config, ConfigInterpolation, ConfigPath,
+    EnvNamePattern, Format, FormatHint,
 };
 use crate::{
     config::{LocalAccess, ProviderConfig},
@@ -32,14 +32,14 @@ use crate::{
 pub static CONFIG_PATHS: Mutex<Vec<ConfigPath>> = Mutex::new(Vec::new());
 
 /// What pipeline config may use while it loads. Both come from start options, never from config.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct LoadOptions {
     pub interpolation: ConfigInterpolation,
     pub secrets: SecretsAccess,
 }
 
 impl LoadOptions {
-    pub const fn from_flags(enable_interpolation: bool, enable_secrets: bool) -> Self {
+    pub fn from_flags(enable_interpolation: Option<EnvNamePattern>, enable_secrets: bool) -> Self {
         Self {
             interpolation: ConfigInterpolation::from_flag(enable_interpolation),
             secrets: SecretsAccess::from_flag(enable_secrets),
@@ -47,7 +47,7 @@ impl LoadOptions {
     }
 
     /// Checks a parsed file for secret placeholders, then interpolates environment variables.
-    pub fn apply(self, table: Table) -> Result<Table, Vec<String>> {
+    pub fn apply(&self, table: Table) -> Result<Table, Vec<String>> {
         match (
             self.secrets.check_placeholders(&table),
             self.interpolation.apply(table),
@@ -59,11 +59,15 @@ impl LoadOptions {
     }
 
     /// The start options that grant the same, for a Vector process started from this one.
-    pub fn start_options(self) -> Vec<&'static str> {
+    pub fn start_options(&self) -> Vec<String> {
         [
-            (self.interpolation == ConfigInterpolation::Enabled)
-                .then_some("--enable-interpolation"),
-            (self.secrets == SecretsAccess::Enabled).then_some("--enable-secrets"),
+            match &self.interpolation {
+                ConfigInterpolation::Disabled => None,
+                ConfigInterpolation::Allowed(names) => {
+                    Some(format!("--enable-interpolation={}", names.as_str()))
+                }
+            },
+            (self.secrets == SecretsAccess::Enabled).then(|| "--enable-secrets".to_string()),
         ]
         .into_iter()
         .flatten()
@@ -190,7 +194,8 @@ pub async fn load_from_paths_with_provider_and_secrets(
     load_options: LoadOptions,
 ) -> Result<Config, Vec<String>> {
     // Load secret backends first
-    let mut secrets_backends_loader = load_secret_backends_from_paths(config_paths, load_options)?;
+    let mut secrets_backends_loader =
+        load_secret_backends_from_paths(config_paths, load_options.clone())?;
     // And then, if needed, retrieve secrets from configured backends
     let mut builder = if secrets_backends_loader.has_secrets_to_retrieve() {
         debug!(message = "Secret placeholders found, retrieving secrets from configured backends.");
@@ -198,10 +203,10 @@ pub async fn load_from_paths_with_provider_and_secrets(
             .retrieve(&mut signal_handler.subscribe())
             .await
             .map_err(|e| vec![e])?;
-        load_builder_from_paths_with_secrets(config_paths, resolved_secrets, load_options)?
+        load_builder_from_paths_with_secrets(config_paths, resolved_secrets, load_options.clone())?
     } else {
         debug!(message = "No secret placeholder found, skipping secret resolution.");
-        load_builder_from_paths(config_paths, load_options)?
+        load_builder_from_paths(config_paths, load_options.clone())?
     };
 
     builder.allow_empty = allow_empty;
@@ -211,7 +216,7 @@ pub async fn load_from_paths_with_provider_and_secrets(
 
     // If there's a provider, overwrite the existing config builder with the remote variant.
     if let Some(mut provider) = builder.provider {
-        builder = provider.build(signal_handler, load_options).await?;
+        builder = provider.build(signal_handler, load_options.clone()).await?;
         debug!(message = "Provider configured.", provider = ?provider.get_component_name());
     }
 
@@ -495,8 +500,11 @@ mod interpolation_tests {
     fn config_referencing_env_var_is_interpolated_when_interpolation_enabled() {
         let home = std::env::var("HOME").expect("HOME must be set for this test");
         let file = config_file("data_dir: \"${HOME}\"\n");
-        let builder =
-            load_builder_from_paths(&paths(&file), LoadOptions::from_flags(true, false)).unwrap();
+        let builder = load_builder_from_paths(
+            &paths(&file),
+            LoadOptions::from_flags(Some("HOME".parse().unwrap()), false),
+        )
+        .unwrap();
         assert_eq!(builder.global.data_dir, Some(home.into()));
     }
 
@@ -559,9 +567,9 @@ mod secrets_tests {
     #[test]
     fn backend_block_and_placeholder_load_when_secrets_enabled() {
         let file = config_file(&format!("{BACKEND}data_dir: \"/tmp/SECRET[foo.baz]\"\n"));
-        let options = LoadOptions::from_flags(false, true);
+        let options = LoadOptions::from_flags(None, true);
         assert_eq!(
-            load_secret_backends_from_paths(&paths(&file), options)
+            load_secret_backends_from_paths(&paths(&file), options.clone())
                 .map(|loader| loader.has_secrets_to_retrieve()),
             Ok(true)
         );

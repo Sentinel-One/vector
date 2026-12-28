@@ -85,7 +85,7 @@ impl ApplicationConfig {
             graceful_shutdown_duration,
             opts.allow_component_limit_overrides,
             LocalAccess::from_flag(opts.enable_local),
-            LoadOptions::from_flags(opts.enable_interpolation, opts.enable_secrets),
+            LoadOptions::from_flags(opts.enable_interpolation.clone(), opts.enable_secrets),
             signal_handler,
         )
         .await?;
@@ -291,7 +291,7 @@ impl Application {
             allow_component_limit_overrides: root_opts.allow_component_limit_overrides,
             local_access: LocalAccess::from_flag(root_opts.enable_local),
             load_options: LoadOptions::from_flags(
-                root_opts.enable_interpolation,
+                root_opts.enable_interpolation.clone(),
                 root_opts.enable_secrets,
             ),
         })
@@ -344,7 +344,7 @@ impl StartedApplication {
                     allow_empty_config,
                     allow_component_limit_overrides,
                     local_access,
-                    load_options,
+                    load_options.clone(),
                 ).await {
                     break signal;
                 },

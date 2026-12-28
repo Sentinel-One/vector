@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, str::FromStr, sync::LazyLock};
 
 use regex::{Captures, Regex};
 use toml::value::{Table, Value};
@@ -20,7 +20,43 @@ pub static ENVIRONMENT_VARIABLE_INTERPOLATION_REGEX: LazyLock<Regex> = LazyLock:
     .unwrap()
 });
 
-/// Whether config may reference environment variables (`$VAR`, `${VAR}`).
+/// Names of the environment variables config may reference: a regex that has to match the whole name.
+#[derive(Clone, Debug)]
+pub struct EnvNamePattern {
+    pattern: String,
+    whole_name: Regex,
+}
+
+impl EnvNamePattern {
+    pub fn as_str(&self) -> &str {
+        &self.pattern
+    }
+
+    fn allows(&self, name: &str) -> bool {
+        self.whole_name.is_match(name)
+    }
+}
+
+impl FromStr for EnvNamePattern {
+    type Err = String;
+
+    fn from_str(pattern: &str) -> Result<Self, Self::Err> {
+        if pattern.is_empty() {
+            Err("pattern is empty".to_string())
+        } else {
+            // Parsed alone first, so that unbalanced parentheses cannot escape the anchored group.
+            Regex::new(pattern)
+                .and_then(|_| Regex::new(&format!(r"\A(?:{pattern})\z")))
+                .map(|whole_name| Self {
+                    pattern: pattern.to_owned(),
+                    whole_name,
+                })
+                .map_err(|error| error.to_string())
+        }
+    }
+}
+
+/// Which environment variables config may reference (`$VAR`, `${VAR}`).
 ///
 /// Set only by the `--enable-interpolation` start option, never from config: in a hosted
 /// deployment the pipeline config is not trusted, and interpolation would let it read the
@@ -30,29 +66,29 @@ pub static ENVIRONMENT_VARIABLE_INTERPOLATION_REGEX: LazyLock<Regex> = LazyLock:
 /// contains a reference is refused, so neither an environment value nor the default text of
 /// `${VAR:-default}` (which the config author writes) can change the config's structure or form a
 /// field name: `foo_${UNSET:-bar}` must not become the `foo_bar` key.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub enum ConfigInterpolation {
     #[default]
     Disabled,
-    Enabled,
+    Allowed(EnvNamePattern),
 }
 
 impl ConfigInterpolation {
-    pub const fn from_flag(enabled: bool) -> Self {
-        if enabled {
-            Self::Enabled
-        } else {
-            Self::Disabled
-        }
+    pub fn from_flag(allowed: Option<EnvNamePattern>) -> Self {
+        allowed.map_or(Self::Disabled, Self::Allowed)
     }
 
     /// Interpolates environment variables into the string values of `table`, or, when disabled,
-    /// refuses any reference to one. `$$` stands for a literal `$` either way, in values and in
+    /// refuses any reference to one. A reference to a variable that is not allowed is refused even
+    /// if it has a default. `$$` stands for a literal `$` either way, in values and in
     /// field names.
-    pub fn apply(self, table: Table) -> Result<Table, Vec<String>> {
+    pub fn apply(&self, table: Table) -> Result<Table, Vec<String>> {
         let refs = match self {
             Self::Disabled => Refs::Refused,
-            Self::Enabled => Refs::Env(process_vars()),
+            Self::Allowed(allowed) => Refs::Env {
+                allowed,
+                vars: process_vars(),
+            },
         };
         let mut errors = Vec::new();
         let table = refs.table(table, &mut errors);
@@ -64,12 +100,15 @@ impl ConfigInterpolation {
     }
 }
 
-enum Refs {
+enum Refs<'a> {
     Refused,
-    Env(HashMap<String, String>),
+    Env {
+        allowed: &'a EnvNamePattern,
+        vars: HashMap<String, String>,
+    },
 }
 
-impl Refs {
+impl Refs<'_> {
     fn table(&self, table: Table, errors: &mut Vec<String>) -> Table {
         table
             .into_iter()
@@ -96,19 +135,31 @@ impl Refs {
             Self::Refused => Value::String(replace_references(&text, |name| {
                 errors.push(format!("Env interpolation is disabled. name = {name:?}"));
             })),
-            Self::Env(vars) => match TypedReference::parse(&text) {
-                Typed::Whole(Ok(reference)) => reference.resolve(&text, vars, errors),
-                Typed::Whole(Err(error)) | Typed::Embedded(error) => {
-                    errors.push(error);
+            Self::Env { allowed, vars } => {
+                let refused = refused_references(&text, allowed);
+                if refused.is_empty() {
+                    Self::resolve(text, vars, errors)
+                } else {
+                    errors.extend(refused);
                     Value::String(text)
                 }
-                Typed::None => match interpolate(&text, vars) {
-                    Ok(interpolated) => Value::String(interpolated),
-                    Err(errs) => {
-                        errors.extend(errs);
-                        Value::String(text)
-                    }
-                },
+            }
+        }
+    }
+
+    fn resolve(text: String, vars: &HashMap<String, String>, errors: &mut Vec<String>) -> Value {
+        match TypedReference::parse(&text) {
+            Typed::Whole(Ok(reference)) => reference.resolve(&text, vars, errors),
+            Typed::Whole(Err(error)) | Typed::Embedded(error) => {
+                errors.push(error);
+                Value::String(text)
+            }
+            Typed::None => match interpolate(&text, vars) {
+                Ok(interpolated) => Value::String(interpolated),
+                Err(errs) => {
+                    errors.extend(errs);
+                    Value::String(text)
+                }
             },
         }
     }
@@ -239,6 +290,16 @@ impl TypedReference {
     }
 }
 
+fn refused_references(text: &str, allowed: &EnvNamePattern) -> Vec<String> {
+    ENVIRONMENT_VARIABLE_INTERPOLATION_REGEX
+        .captures_iter(text)
+        .filter_map(|caps| caps.get(1).or_else(|| caps.get(2)))
+        .map(|name| name.as_str())
+        .filter(|name| !allowed.allows(name))
+        .map(|name| format!("Env variable is not allowed. name = {name:?}"))
+        .collect()
+}
+
 fn field_name(key: &str, errors: &mut Vec<String>) -> String {
     replace_references(key, |name| {
         errors.push(format!(
@@ -342,7 +403,12 @@ pub fn interpolate(input: &str, vars: &HashMap<String, String>) -> Result<String
 mod test {
     use toml::value::{Table, Value};
 
-    use super::{interpolate, ConfigInterpolation};
+    use super::{interpolate, ConfigInterpolation, EnvNamePattern};
+
+    fn allowing(pattern: &str) -> ConfigInterpolation {
+        ConfigInterpolation::Allowed(pattern.parse().unwrap())
+    }
+
     #[test]
     fn interpolation() {
         let vars = vec![
@@ -408,7 +474,7 @@ mod test {
 
     #[test]
     fn escaped_dollars_are_unescaped_in_values_and_field_names_in_both_modes() {
-        for mode in [ConfigInterpolation::Disabled, ConfigInterpolation::Enabled] {
+        for mode in [ConfigInterpolation::Disabled, allowing(".+")] {
             assert_eq!(
                 mode.apply(table("price_$$: \"$$FOO and $ x\"")),
                 Ok(table("price_$: \"$FOO and $ x\""))
@@ -418,7 +484,7 @@ mod test {
 
     #[test]
     fn reference_in_field_name_is_refused_even_when_its_default_would_resolve() {
-        for mode in [ConfigInterpolation::Disabled, ConfigInterpolation::Enabled] {
+        for mode in [ConfigInterpolation::Disabled, allowing(".+")] {
             assert_eq!(
                 mode.apply(table("foo_${VECTOR_TEST_UNSET_VAR:-bar}: [baz]")),
                 Err(vec![
@@ -432,7 +498,7 @@ mod test {
     #[test]
     fn interpolated_text_stays_inside_its_string_value() {
         assert_eq!(
-            ConfigInterpolation::Enabled.apply(table(
+            allowing(".+").apply(table(
                 "a: \"${VECTOR_TEST_UNSET_VAR:-x\\\"\\nfoo: [bar]}\"\nb: \"${VECTOR_TEST_UNSET_VAR:-{c: d}}\""
             )),
             Ok(Table::from_iter([
@@ -445,7 +511,7 @@ mod test {
     #[test]
     fn unqualified_reference_yields_a_string_whatever_the_value_looks_like() {
         assert_eq!(
-            ConfigInterpolation::Enabled.apply(table(
+            allowing(".+").apply(table(
                 "port: ${VECTOR_TEST_UNSET_VAR:-8080}\npassword: \"${VECTOR_TEST_UNSET_VAR:-007}\"\nverify: ${VECTOR_TEST_UNSET_VAR:-true}"
             )),
             Ok(Table::from_iter([
@@ -459,7 +525,7 @@ mod test {
     #[test]
     fn qualified_reference_yields_its_type_quoted_or_not() {
         assert_eq!(
-            ConfigInterpolation::Enabled.apply(table(
+            allowing(".+").apply(table(
                 "port: ${VECTOR_TEST_UNSET_VAR|num:-8080}\nratio: \"${VECTOR_TEST_UNSET_VAR|num:-0.5}\"\nverify: \"${VECTOR_TEST_UNSET_VAR|bool:-false}\""
             )),
             Ok(Table::from_iter([
@@ -473,7 +539,7 @@ mod test {
     #[test]
     fn str_qualified_reference_yields_a_string_even_when_it_looks_like_a_number() {
         assert_eq!(
-            ConfigInterpolation::Enabled.apply(table(
+            allowing(".+").apply(table(
                 "a: ${VECTOR_TEST_UNSET_VAR|str:-8080}\nb: \"${VECTOR_TEST_UNSET_VAR|str:-true}\""
             )),
             Ok(Table::from_iter([
@@ -486,7 +552,7 @@ mod test {
     #[test]
     fn qualified_reference_with_error_form_checks_the_value_not_the_message() {
         assert_eq!(
-            ConfigInterpolation::Enabled.apply(table(
+            allowing(".+").apply(table(
                 "a: ${VECTOR_TEST_UNSET_VAR|num:?port is required}\nb: ${HOME|num:?not a number}"
             )),
             Err(vec![
@@ -499,7 +565,7 @@ mod test {
     #[test]
     fn qualified_reference_whose_value_does_not_match_its_type_is_refused() {
         assert_eq!(
-            ConfigInterpolation::Enabled.apply(table("a: ${PATH|num}\nb: ${PATH|bool}")),
+            allowing(".+").apply(table("a: ${PATH|num}\nb: ${PATH|bool}")),
             Err(vec![
                 "Env value is not a number. name = \"PATH\"".to_string(),
                 "Env value is not a bool. name = \"PATH\"".to_string(),
@@ -510,7 +576,7 @@ mod test {
     #[test]
     fn qualified_reference_whose_default_does_not_match_its_type_is_refused_even_when_set() {
         assert_eq!(
-            ConfigInterpolation::Enabled.apply(table(
+            allowing(".+").apply(table(
                 "a: ${PATH|num:-true}\nb: ${VECTOR_TEST_UNSET_VAR|bool:-1}"
             )),
             Err(vec![
@@ -523,7 +589,7 @@ mod test {
     #[test]
     fn qualified_reference_among_other_text_or_with_unknown_type_is_refused() {
         assert_eq!(
-            ConfigInterpolation::Enabled.apply(table(
+            allowing(".+").apply(table(
                 "a: \"h:${VECTOR_TEST_UNSET_VAR|num:-1}\"\nb: ${VECTOR_TEST_UNSET_VAR|int:-1}\nc: ${VECTOR_TEST_UNSET_VAR|num:-nan}"
             )),
             Err(vec![
@@ -538,8 +604,62 @@ mod test {
     fn enabled_interpolation_reads_the_process_environment() {
         let path = std::env::var("PATH").expect("PATH must be set for this test");
         assert_eq!(
-            ConfigInterpolation::Enabled.apply(table("p: \"${PATH}\"")),
+            allowing(".+").apply(table("p: \"${PATH}\"")),
             Ok(Table::from_iter([("p".to_string(), Value::String(path))]))
+        );
+    }
+
+    #[test]
+    fn env_name_pattern_allows_only_names_it_matches_in_full() {
+        let names = [
+            "FOO_123",
+            "BAR",
+            "testFOO_123",
+            "testBAR",
+            "BAR_2",
+            "FOO_",
+            "foo_123",
+        ];
+        for pattern in ["FOO_.+|BAR", "^FOO_.+$|^BAR$"] {
+            let allowed = pattern.parse::<EnvNamePattern>().unwrap();
+            assert_eq!(
+                names
+                    .into_iter()
+                    .filter(|name| allowed.allows(name))
+                    .collect::<Vec<_>>(),
+                vec!["FOO_123", "BAR"],
+                "{pattern}"
+            );
+        }
+    }
+
+    #[test]
+    fn env_name_pattern_that_is_empty_or_not_a_regex_is_refused() {
+        assert_eq!(
+            "".parse::<EnvNamePattern>().err(),
+            Some("pattern is empty".to_string())
+        );
+        for (pattern, reason) in [
+            ("FOO_(", "unclosed group"),
+            ("FOO)|(?:.+", "unopened group"),
+        ] {
+            let error = pattern.parse::<EnvNamePattern>().unwrap_err();
+            assert!(error.contains(reason), "{pattern}: {error}");
+        }
+    }
+
+    #[test]
+    fn reference_to_variable_not_allowed_is_refused_whether_set_unset_or_defaulted() {
+        assert_eq!(
+            allowing("VECTOR_TEST_.+").apply(table(
+                "a: \"${VECTOR_TEST_UNSET_VAR:-ok} $PATH\"\nb: ${FOO_UNSET:-bar}\nc: ${FOO_UNSET|num:-1}\nd: $HOSTNAME"
+            )),
+            Err(vec![
+                "Env variable is not allowed. name = \"PATH\"".to_string(),
+                "Env variable is not allowed. name = \"FOO_UNSET\"".to_string(),
+                "Env variable is not allowed. name = \"FOO_UNSET\"".to_string(),
+                "Env variable is not allowed. name = \"HOSTNAME\"".to_string(),
+            ])
         );
     }
 }
