@@ -259,15 +259,71 @@ data_dir = "${{VECTOR_DATA_DIR}}"
     )
 }
 
-/// `vector --config <config>` with piped output.
-fn vector_with_config(config: &str) -> Command {
+/// `vector --config <config_path>` with piped output.
+fn vector_command(config_path: &std::path::Path) -> Command {
     let mut cmd = Command::cargo_bin("vector").unwrap();
     cmd.arg("--config")
-        .arg(create_file(config))
+        .arg(config_path)
         .env("VECTOR_DATA_DIR", create_directory())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     cmd
+}
+
+/// `vector --config <config>` with piped output.
+fn vector_with_config(config: &str) -> Command {
+    vector_command(&create_file(config))
+}
+
+/// Bytes collected from a stream as they are written.
+type Collected = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
+
+/// Reads `source` to its end into `collected`, as it is written.
+fn collect_into(mut source: impl std::io::Read, collected: &Collected) {
+    let mut buf = [0; 4096];
+    loop {
+        match source.read(&mut buf) {
+            Ok(0) => return,
+            Ok(read) => collected.lock().unwrap().extend_from_slice(&buf[..read]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// Spawns a thread that reads `source` to its end into the returned buffer.
+#[cfg(unix)]
+fn collect(
+    source: impl std::io::Read + Send + 'static,
+) -> (Collected, std::thread::JoinHandle<()>) {
+    let collected = Collected::default();
+    let reader = std::thread::spawn({
+        let collected = std::sync::Arc::clone(&collected);
+        move || collect_into(source, &collected)
+    });
+    (collected, reader)
+}
+
+/// Blocks until `collected` contains `line`; fails after 30 seconds, saying where (`what`) the
+/// line was expected.
+fn wait_for(collected: &Collected, line: &str, what: &str) {
+    use std::{
+        thread::sleep,
+        time::{Duration, Instant},
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let text = String::from_utf8_lossy(&collected.lock().unwrap()).into_owned();
+        if text.contains(line) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{line:?} not {what} within 30s:\n{text}"
+        );
+        sleep(Duration::from_millis(50));
+    }
 }
 
 const NOTICE: &str = "Console logging disabled while the `internal_logs` source is running.";
@@ -298,80 +354,71 @@ fn disable_console_logs_keeps_startup_errors_on_console() {
 
 /// While the `internal_logs` source runs the console is quiet after the WARN notice ("Signal
 /// received." and "Vector has stopped." are logged then). Without the option nothing is muted.
-/// Nothing goes to stdout. That the console comes back once the source stops is covered by the
-/// `internal_logs` unit tests.
+/// Nothing goes to stdout. That the console comes back once the source stops is covered by
+/// `disable_console_logs_console_returns_when_reload_removes_source`.
 #[cfg(unix)]
 #[test]
 fn disable_console_logs_mutes_while_running() {
-    use nix::{
-        sys::signal::{kill, Signal},
-        unistd::Pid,
-    };
-    use std::{thread::sleep, time::Duration};
-
     // Run both cases at once so the test waits for startup only once.
-    let children: Vec<_> = [false, true]
+    let running: Vec<_> = [false, true]
         .into_iter()
         .map(|disable| {
-            let child = vector_with_config(&console_logs_config(disable, ""))
-                .spawn()
-                .unwrap();
-            (disable, child)
+            let (vector, _) = RunningVector::start(&console_logs_config(disable, ""));
+            (disable, vector)
         })
         .collect();
-    sleep(Duration::from_secs(2));
-    for (_, child) in &children {
-        kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM).unwrap();
+    for (disable, vector) in &running {
+        // Startup ends on the console with the notice (the source then mutes it) or, without the
+        // option, with "Vector has started.".
+        vector.wait_for_console(if *disable {
+            NOTICE
+        } else {
+            "Vector has started."
+        });
+        vector.signal(nix::sys::signal::Signal::SIGTERM);
     }
 
-    for (disable, child) in children {
-        let output = child.wait_with_output().unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    for (disable, vector) in running {
+        let exited = vector.finish();
+        let stderr = exited.console;
         let case = format!("disable_console_logs = {disable}: {stderr}");
 
-        assert!(output.status.success(), "{case}");
+        assert!(exited.status.success(), "{case}");
         assert_eq!(stderr.contains(NOTICE), disable, "{case}");
         assert_eq!(stderr.contains("Signal received."), !disable, "{case}");
         assert_eq!(stderr.contains("Vector has stopped."), !disable, "{case}");
-        assert_no_log_lines(output.stdout);
+        assert_no_log_lines(exited.stdout);
     }
 }
 
-/// Collects what an internal-logs `socket` sink delivers. Holds a TCP listener and passes back
-/// what each sink connection sent once the sink closes it.
+/// Collects what an internal-logs `socket` sink delivers, as it is written. Holds a TCP listener
+/// and reads each sink connection on its own thread.
 struct ShippedLogs {
     address: std::net::SocketAddr,
-    received: std::sync::mpsc::Receiver<String>,
+    received: Collected,
 }
 
 impl ShippedLogs {
     fn listen() -> Self {
-        use std::io::Read;
-
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let (tx, received) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for connection in listener.incoming() {
-                let mut text = String::new();
-                if connection.unwrap().read_to_string(&mut text).is_ok() {
-                    let _ = tx.send(text);
+        let received = Collected::default();
+        std::thread::spawn({
+            let received = std::sync::Arc::clone(&received);
+            move || {
+                for connection in listener.incoming() {
+                    let received = std::sync::Arc::clone(&received);
+                    std::thread::spawn(move || collect_into(connection.unwrap(), &received));
                 }
             }
         });
         Self { address, received }
     }
 
-    /// Everything shipped, once Vector has exited.
-    fn after_exit(self) -> String {
-        let mut shipped = String::new();
-        while let Ok(text) = self
-            .received
-            .recv_timeout(std::time::Duration::from_secs(2))
-        {
-            shipped.push_str(&text);
-        }
-        shipped
+    /// Blocks until `line` has been shipped; fails after 30 seconds. Also the way to assert that a
+    /// line was shipped once Vector has exited, since its last connection may still be being read.
+    fn wait_for(&self, line: &str) {
+        wait_for(&self.received, line, "shipped by internal_logs");
     }
 }
 
@@ -439,14 +486,91 @@ fn default_drain_timeout_ships_crash_reason_from_right_after_startup() {
         "the console must be muted: {stderr}"
     );
 
-    let shipped = collector.after_exit();
     for logged in CRASH_LOGS.into_iter().chain(["Vector has stopped."]) {
-        assert!(
-            shipped.contains(logged),
-            "{logged:?} must be shipped by internal_logs: {shipped}\nconsole: {stderr}"
-        );
+        collector.wait_for(logged);
     }
     drop(held);
+}
+
+/// Vector running with its console (stderr) collected as it is written, so a test can wait for a
+/// log line before signalling the process. A signal sent on a fixed sleep instead can arrive
+/// before Vector installs its handlers, and then kills it, on a loaded machine.
+#[cfg(unix)]
+struct RunningVector {
+    child: std::process::Child,
+    console: Collected,
+    stdout: Collected,
+    readers: Vec<std::thread::JoinHandle<()>>,
+}
+
+/// What a finished Vector left behind.
+#[cfg(unix)]
+struct Exited {
+    status: std::process::ExitStatus,
+    console: String,
+    stdout: Vec<u8>,
+}
+
+#[cfg(unix)]
+impl RunningVector {
+    /// `vector --config <config>`; also returns the config's path.
+    fn start(config: &str) -> (Self, std::path::PathBuf) {
+        let config_path = create_file(config);
+        let mut child = vector_command(&config_path).spawn().unwrap();
+        let (console, console_reader) = collect(child.stderr.take().unwrap());
+        let (stdout, stdout_reader) = collect(child.stdout.take().unwrap());
+        let vector = Self {
+            child,
+            console,
+            stdout,
+            readers: vec![console_reader, stdout_reader],
+        };
+        (vector, config_path)
+    }
+
+    /// Blocks until the console shows `line`, so Vector is past the point that logs it; fails
+    /// after 30 seconds.
+    fn wait_for_console(&self, line: &str) {
+        wait_for(&self.console, line, "on the console");
+    }
+
+    fn signal(&self, signal: nix::sys::signal::Signal) {
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(self.child.id() as i32), signal).unwrap();
+    }
+
+    /// Waits for Vector to exit.
+    fn finish(mut self) -> Exited {
+        let status = self.child.wait().unwrap();
+        for reader in self.readers.drain(..) {
+            reader.join().unwrap();
+        }
+        Exited {
+            status,
+            console: String::from_utf8_lossy(&self.console.lock().unwrap()).into_owned(),
+            stdout: self.stdout.lock().unwrap().clone(),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for RunningVector {
+    /// Kills Vector if a test fails before `finish`, so it does not outlive the test.
+    fn drop(&mut self) {
+        self.child.kill().ok();
+        self.child.wait().ok();
+    }
+}
+
+/// Starts Vector on `initial` with `disable_console_logs` and, once its `internal_logs` source
+/// has logged the mute notice (so Vector is running and its signal handlers are installed),
+/// rewrites the config to `reloaded` and sends `SIGHUP`.
+#[cfg(unix)]
+fn start_then_reload(initial: &str, reloaded: &str) -> RunningVector {
+    let (vector, config_path) = RunningVector::start(initial);
+    vector.wait_for_console(NOTICE);
+    overwrite_file(config_path, reloaded);
+    vector.signal(nix::sys::signal::Signal::SIGHUP);
+    vector
 }
 
 /// A component that crashes while Vector is running (here added by a reload) is muted on the
@@ -454,35 +578,15 @@ fn default_drain_timeout_ships_crash_reason_from_right_after_startup() {
 #[cfg(unix)]
 #[test]
 fn disable_console_logs_ships_crash_after_reload() {
-    use nix::{
-        sys::signal::{kill, Signal},
-        unistd::Pid,
-    };
-    use std::{thread::sleep, time::Duration};
-
     let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let collector = ShippedLogs::listen();
-    let config_path = create_file(&crash_config(&collector, None));
-
-    let child = Command::cargo_bin("vector")
-        .unwrap()
-        .arg("--config")
-        .arg(&config_path)
-        .env("VECTOR_DATA_DIR", create_directory())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    sleep(Duration::from_secs(2));
-    overwrite_file(
-        config_path,
+    let vector = start_then_reload(
+        &crash_config(&collector, None),
         &crash_config(&collector, Some(held.local_addr().unwrap())),
     );
-    kill(Pid::from_raw(child.id() as i32), Signal::SIGHUP).unwrap();
 
     // The crash shuts Vector down.
-    let output = child.wait_with_output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = vector.finish().console;
     assert!(
         stderr.contains(NOTICE),
         "the console must be muted: {stderr}"
@@ -494,16 +598,95 @@ fn disable_console_logs_ships_crash_after_reload() {
         );
     }
 
-    let shipped = collector.after_exit();
     for logged in ["Vector has reloaded."]
         .into_iter()
         .chain(CRASH_LOGS)
         .chain(["Vector has stopped."])
     {
-        assert!(
-            shipped.contains(logged),
-            "{logged:?} must be shipped by internal_logs: {shipped}\nconsole: {stderr}"
-        );
+        collector.wait_for(logged);
     }
     drop(held);
+}
+
+/// Logged at the start of a reload, while the old topology (and its `internal_logs` source) is
+/// still running.
+#[cfg(unix)]
+const RELOAD_START: &str = "Reloading running topology with new configuration.";
+
+/// When a reload removes the `internal_logs` source the console comes back: what is logged while
+/// the source still runs (the start of the reload) is shipped and muted, and what is logged after
+/// it stops (the end of the reload, shutdown) is on the console again.
+#[cfg(unix)]
+#[test]
+fn disable_console_logs_console_returns_when_reload_removes_source() {
+    let collector = ShippedLogs::listen();
+    let vector = start_then_reload(&crash_config(&collector, None), DEMO_TO_BLACKHOLE);
+    // Logged once the reload is done, after the source stopped: it must reach the console.
+    vector.wait_for_console("Vector has reloaded.");
+    // The removed sink is not waited for by the reload, so make sure it has shipped before
+    // shutting down.
+    collector.wait_for(RELOAD_START);
+    vector.signal(nix::sys::signal::Signal::SIGTERM);
+
+    let exited = vector.finish();
+    let stderr = exited.console;
+    assert!(exited.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(NOTICE),
+        "the console must be muted: {stderr}"
+    );
+    assert!(
+        !stderr.contains(RELOAD_START),
+        "{RELOAD_START:?} is logged while the source runs, so must stay off the console: {stderr}"
+    );
+    for logged in ["Vector has reloaded.", "Vector has stopped."] {
+        assert!(
+            stderr.contains(logged),
+            "{logged:?} is logged after the source stopped, so must be on the console: {stderr}"
+        );
+    }
+}
+
+/// A reload that fails leaves the `internal_logs` source running, so its errors are muted on the
+/// console and must be shipped, like every other log while muted.
+#[cfg(unix)]
+#[test]
+fn disable_console_logs_ships_failed_reload_errors() {
+    const RELOAD_ERRORS: [&str; 2] = [
+        "Configuration error.",
+        "Failed to load config files, reload aborted.",
+    ];
+
+    let collector = ShippedLogs::listen();
+    let config = crash_config(&collector, None);
+    // The sink's input does not exist.
+    let broken = format!(
+        r#"{config}
+[sinks.broken]
+    inputs = ["missing"]
+    type = "blackhole"
+"#
+    );
+    let vector = start_then_reload(&config, &broken);
+    // The failed reload is muted, so wait for its last error to be shipped instead.
+    collector.wait_for(RELOAD_ERRORS[1]);
+    vector.signal(nix::sys::signal::Signal::SIGTERM);
+
+    let exited = vector.finish();
+    let stderr = exited.console;
+    assert!(exited.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(NOTICE),
+        "the console must be muted: {stderr}"
+    );
+    for logged in RELOAD_ERRORS {
+        assert!(
+            !stderr.contains(logged),
+            "{logged:?} must stay off the muted console: {stderr}"
+        );
+    }
+
+    for logged in RELOAD_ERRORS.into_iter().chain(["Vector has stopped."]) {
+        collector.wait_for(logged);
+    }
 }

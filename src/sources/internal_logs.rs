@@ -78,6 +78,7 @@ pub struct InternalLogsConfig {
     /// crashed right after startup. Set to `0` to stop at once and drop any queued logs.
     #[serde(default = "default_drain_timeout")]
     #[serde_as(as = "serde_with::DurationSecondsWithFrac<f64>")]
+    #[configurable(metadata(docs::human_name = "Drain Timeout"))]
     #[configurable(metadata(docs::examples = 5.0, docs::examples = 0.5))]
     drain_timeout: Duration,
 }

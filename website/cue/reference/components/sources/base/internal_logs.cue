@@ -30,6 +30,7 @@ base: components: sources: internal_logs: configuration: {
 		type: float: {
 			default: 0.5
 			examples: [5.0, 0.5]
+			unit: "seconds"
 		}
 	}
 	host_key: {
