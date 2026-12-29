@@ -147,6 +147,9 @@ pub struct TransformContext {
     /// Extra context data provided by the running app and shared across all components. This can be
     /// used to pass shared settings or other data from outside the components.
     pub extra_context: ExtraContext,
+
+    /// The environment variables VRL may read.
+    pub envp: Option<vector_lib::config::EnvNamePattern>,
 }
 
 impl Default for TransformContext {
@@ -159,6 +162,7 @@ impl Default for TransformContext {
             merged_schema_definition: schema::Definition::any(),
             schema: SchemaOptions::default(),
             extra_context: Default::default(),
+            envp: None,
         }
     }
 }
@@ -221,6 +225,7 @@ pub trait TransformConfig: DynClone + NamedComponent + core::fmt::Debug + Send +
     fn outputs(
         &self,
         enrichment_tables: vector_lib::enrichment::TableRegistry,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
         input_definitions: &[(OutputId, schema::Definition)],
 
         // This only exists for transforms that create logs from non-logs, to know which namespace
@@ -270,14 +275,16 @@ dyn_clone::clone_trait_object!(TransformConfig);
 
 /// Often we want to call outputs just to retrieve the OutputId's without needing
 /// the schema definitions.
-pub fn get_transform_output_ids<T: TransformConfig + ?Sized>(
-    transform: &T,
+pub fn get_transform_output_ids<'a, T: TransformConfig + ?Sized>(
+    transform: &'a T,
     key: ComponentKey,
     global_log_namespace: LogNamespace,
-) -> impl Iterator<Item = OutputId> + '_ {
+    envp: Option<&vector_lib::config::EnvNamePattern>,
+) -> impl Iterator<Item = OutputId> + 'a {
     transform
         .outputs(
             vector_lib::enrichment::TableRegistry::default(),
+            envp,
             &[(key.clone().into(), schema::Definition::any())],
             global_log_namespace,
         )

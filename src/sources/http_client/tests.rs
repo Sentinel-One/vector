@@ -40,6 +40,19 @@ fn http_client_generate_config() {
     test_generate_config::<HttpClientConfig>();
 }
 
+#[tokio::test]
+async fn decoder_reads_env_var_the_context_allows() {
+    let address = next_addr();
+    tokio::spawn(warp::serve(warp::any().map(|| "foo")).run(address));
+    wait_for_tcp(address).await;
+
+    crate::test_util::env_probe::assert_decoder_reads_env_var::<HttpClientConfig>(
+        &format!("endpoint = 'http://{address}'\nscrape_interval_secs = 1"),
+        async {},
+    )
+    .await;
+}
+
 impl ValidatableComponent for HttpClientConfig {
     fn validation_configuration() -> ValidationConfiguration {
         let uri = Uri::from_static("http://127.0.0.1:9898");

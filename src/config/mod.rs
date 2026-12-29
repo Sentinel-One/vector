@@ -57,9 +57,8 @@ pub use transform::{
 };
 pub use unit_test::{build_unit_tests, build_unit_tests_main, UnitTestResult};
 pub use validation::warnings;
-pub use vars::{
-    interpolate, ConfigInterpolation, EnvNamePattern, ENVIRONMENT_VARIABLE_INTERPOLATION_REGEX,
-};
+pub use vars::{interpolate, ConfigInterpolation, ENVIRONMENT_VARIABLE_INTERPOLATION_REGEX};
+pub use vector_lib::config::EnvNamePattern;
 pub use vector_lib::{
     config::{
         init_log_schema, init_telemetry, log_schema, proxy::ProxyConfig, telemetry, ComponentKey,
@@ -118,6 +117,9 @@ pub struct Config {
     /// Settable only by whoever starts the process (`--enable-secrets`), never from config.
     #[serde(skip)]
     pub secrets: SecretsAccess,
+    /// Settable only by whoever starts the process (`--enable-interpolation`), never from config.
+    #[serde(skip)]
+    pub envp: Option<EnvNamePattern>,
 }
 
 impl Config {

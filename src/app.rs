@@ -382,6 +382,7 @@ async fn handle_signal(
             let topology_controller = topology_controller.lock().await;
             config_builder.local_access = local_access;
             config_builder.secrets = load_options.secrets;
+            config_builder.envp = load_options.interpolation.envp().cloned();
             reload_config_from_result(topology_controller, config_builder.build()).await
         }
         Ok(SignalTo::ReloadFromDisk) => {

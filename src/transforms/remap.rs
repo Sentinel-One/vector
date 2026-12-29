@@ -39,7 +39,7 @@ use crate::{
 };
 
 const DROPPED: &str = "dropped";
-type CacheKey = (TableRegistry, schema::Definition);
+type CacheKey = (TableRegistry, Option<String>, schema::Definition);
 type CacheValue = (Program, String, MeaningList);
 
 /// Configuration for the `remap` transform.
@@ -178,15 +178,13 @@ impl RemapConfig {
     fn compile_vrl_program(
         &self,
         enrichment_tables: TableRegistry,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
         merged_schema_definition: schema::Definition,
     ) -> Result<(Program, String, MeaningList)> {
-        if let Some((_, res)) = self
-            .cache
-            .lock()
-            .expect("Data poisoned")
-            .iter()
-            .find(|v| v.0 .0 == enrichment_tables && v.0 .1 == merged_schema_definition)
-        {
+        let envp_key = envp.map(|names| names.as_str().to_owned());
+        if let Some((_, res)) = self.cache.lock().expect("Data poisoned").iter().find(|v| {
+            v.0 .0 == enrichment_tables && v.0 .1 == envp_key && v.0 .2 == merged_schema_definition
+        }) {
             return res.clone().map_err(Into::into);
         }
 
@@ -223,7 +221,7 @@ impl RemapConfig {
         config.set_custom(enrichment_tables.clone());
         config.set_custom(MeaningList::default());
 
-        let res = compile_vrl(&source, &functions, &state, config)
+        let res = compile_vrl(&source, &functions, &state, config, envp)
             .map_err(|diagnostics| Formatter::new(&source, diagnostics).colored().to_string())
             .map(|result| {
                 (
@@ -233,10 +231,10 @@ impl RemapConfig {
                 )
             });
 
-        self.cache
-            .lock()
-            .expect("Data poisoned")
-            .push(((enrichment_tables, merged_schema_definition), res.clone()));
+        self.cache.lock().expect("Data poisoned").push((
+            (enrichment_tables, envp_key, merged_schema_definition),
+            res.clone(),
+        ));
 
         res.map_err(Into::into)
     }
@@ -282,6 +280,7 @@ impl TransformConfig for RemapConfig {
     fn outputs(
         &self,
         enrichment_tables: vector_lib::enrichment::TableRegistry,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
         input_definitions: &[(OutputId, schema::Definition)],
         _: LogNamespace,
     ) -> Vec<TransformOutput> {
@@ -295,7 +294,7 @@ impl TransformConfig for RemapConfig {
         // transform. We ignore any compilation errors, as those are caught by the transform build
         // step.
         let compiled = self
-            .compile_vrl_program(enrichment_tables, merged_definition)
+            .compile_vrl_program(enrichment_tables, envp, merged_definition)
             .map(|(program, _, meaning_list)| (program.final_type_info().state, meaning_list.0))
             .map_err(|_| ());
 
@@ -442,6 +441,7 @@ impl Remap<AstRunner> {
     ) -> crate::Result<(Self, String)> {
         let (program, warnings, _) = config.compile_vrl_program(
             context.enrichment_tables.clone(),
+            context.envp.as_ref(),
             context.merged_schema_definition.clone(),
         )?;
 
@@ -822,6 +822,7 @@ mod tests {
 
         let mut outputs = conf.outputs(
             TableRegistry::default(),
+            None,
             &[(OutputId::dummy(), initial_definition)],
             LogNamespace::Vector,
         );
@@ -1494,6 +1495,7 @@ mod tests {
         assert_eq!(
             conf.outputs(
                 vector_lib::enrichment::TableRegistry::default(),
+                None,
                 &[(
                     "test".into(),
                     schema::Definition::new_with_default_metadata(
@@ -1641,6 +1643,37 @@ mod tests {
     }
 
     #[test]
+    fn program_compiled_under_one_env_name_pattern_is_not_reused_under_another() {
+        let config = RemapConfig {
+            source: Some(r#"get_env_var("PATH") ?? "default""#.to_string()),
+            ..Default::default()
+        };
+        let path = std::env::var("PATH").expect("PATH must be set for this test");
+        for (envp, expected) in [
+            (Some("PATH"), path.as_str()),
+            (Some("FOO_.+"), "default"),
+            (None, "default"),
+            (Some("PATH"), path.as_str()),
+        ] {
+            let pattern = envp.map(|names| names.parse().unwrap());
+            let (program, _, _) = config
+                .compile_vrl_program(
+                    Default::default(),
+                    pattern.as_ref(),
+                    schema::Definition::any(),
+                )
+                .unwrap();
+            let mut target = vrl::compiler::TargetValue {
+                value: Value::Object(Default::default()),
+                metadata: Value::Object(Default::default()),
+                secrets: Default::default(),
+            };
+            let resolved = Runtime::default().resolve(&mut target, &program, &Default::default());
+            assert_eq!(resolved, Ok(Value::from(expected)), "{envp:?}");
+        }
+    }
+
+    #[test]
     fn test_combined_transforms_simple() {
         // Make sure that when getting the definitions from one transform and
         // passing them to another the correct definition is still produced.
@@ -1660,6 +1693,7 @@ mod tests {
 
         let outputs1 = transform1.outputs(
             enrichment_tables.clone(),
+            None,
             &[("in".into(), schema::Definition::default_legacy_namespace())],
             LogNamespace::Legacy,
         );
@@ -1683,6 +1717,7 @@ mod tests {
 
         let outputs2 = transform2.outputs(
             enrichment_tables,
+            None,
             &[(
                 "in1".into(),
                 outputs1[0].schema_definitions(true)[&"in".into()].clone(),
@@ -1733,6 +1768,7 @@ mod tests {
 
         let outputs1 = transform1.outputs(
             enrichment_tables.clone(),
+            None,
             &[(
                 "in".into(),
                 schema::Definition::new_with_default_metadata(
@@ -1768,6 +1804,7 @@ mod tests {
 
         let outputs2 = transform2.outputs(
             enrichment_tables,
+            None,
             &[(
                 "in1".into(),
                 outputs1[0].schema_definitions(true)[&"in".into()].clone(),
@@ -1814,6 +1851,7 @@ mod tests {
 
         let outputs1 = transform1.outputs(
             enrichment_tables,
+            None,
             &[(
                 "in".into(),
                 schema::Definition::new_with_default_metadata(
@@ -1857,6 +1895,7 @@ mod tests {
 
         let outputs1 = transform1.outputs(
             enrichment_tables,
+            None,
             &[(
                 "in".into(),
                 schema::Definition::new_with_default_metadata(
@@ -1888,6 +1927,7 @@ mod tests {
 
         let outputs1 = transform1.outputs(
             enrichment_tables,
+            None,
             &[(
                 "in".into(),
                 schema::Definition::new_with_default_metadata(
@@ -1931,6 +1971,7 @@ mod tests {
 
         let outputs1 = transform1.outputs(
             enrichment_tables,
+            None,
             &[(
                 "in".into(),
                 schema::Definition::new_with_default_metadata(
@@ -1994,6 +2035,7 @@ mod tests {
         let enrichment_tables = vector_lib::enrichment::TableRegistry::default();
         let outputs1 = conf.outputs(
             enrichment_tables,
+            None,
             &[(
                 "in".into(),
                 schema::Definition::new_with_default_metadata(

@@ -100,6 +100,12 @@ pub struct ConfigBuilder {
     #[serde(skip)]
     #[doc(hidden)]
     pub secrets: SecretsAccess,
+
+    /// Not a config key: it comes from `--enable-interpolation`, so a pipeline file cannot grant
+    /// itself access to the process environment through VRL.
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub envp: Option<vector_lib::config::EnvNamePattern>,
 }
 
 impl From<Config> for ConfigBuilder {
@@ -120,6 +126,7 @@ impl From<Config> for ConfigBuilder {
             allow_component_limit_overrides,
             local_access,
             secrets,
+            envp,
         } = config;
 
         let transforms = transforms
@@ -152,6 +159,7 @@ impl From<Config> for ConfigBuilder {
             allow_component_limit_overrides,
             local_access,
             secrets,
+            envp,
         }
     }
 }

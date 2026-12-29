@@ -42,6 +42,7 @@ impl TransformConfig for NoopTransformConfig {
     fn outputs(
         &self,
         _: vector_lib::enrichment::TableRegistry,
+        _: Option<&vector_lib::config::EnvNamePattern>,
         definitions: &[(OutputId, Definition)],
         _: LogNamespace,
     ) -> Vec<TransformOutput> {

@@ -116,6 +116,7 @@ impl TransformConfig for TagCardinalityLimitConfig {
     fn outputs(
         &self,
         _: vector_lib::enrichment::TableRegistry,
+        _: Option<&vector_lib::config::EnvNamePattern>,
         _: &[(OutputId, schema::Definition)],
         _: LogNamespace,
     ) -> Vec<TransformOutput> {

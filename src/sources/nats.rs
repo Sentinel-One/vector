@@ -140,9 +140,13 @@ impl SourceConfig for NatsSourceConfig {
     async fn build(&self, cx: SourceContext) -> crate::Result<super::Source> {
         let log_namespace = cx.log_namespace(self.log_namespace);
         let (connection, subscription) = create_subscription(self).await?;
-        let decoder =
-            DecodingConfig::new(self.framing.clone(), self.decoding.clone(), log_namespace, cx.globals.ops_limits)
-                .build()?;
+        let decoder = DecodingConfig::new(
+            self.framing.clone(),
+            self.decoding.clone(),
+            log_namespace,
+            cx.globals.ops_limits,
+        )
+        .build(cx.envp.as_ref())?;
 
         Ok(Box::pin(nats_source(
             self.clone(),
@@ -315,6 +319,39 @@ mod tests {
         crate::test_util::test_generate_config::<NatsSourceConfig>();
     }
 
+    #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (reader, mut writer) = stream.into_split();
+            let info = r#"INFO {"server_id":"foo","version":"2.10.0","max_payload":1024}"#;
+            writer
+                .write_all(format!("{info}\r\n").as_bytes())
+                .await
+                .unwrap();
+            let mut lines = BufReader::new(reader).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let words = line.split_whitespace().collect::<Vec<_>>();
+                let reply = match words.as_slice() {
+                    ["PING"] => "PONG\r\n".to_string(),
+                    ["SUB", subject, .., id] => format!("MSG {subject} {id} 3\r\nfoo\r\n"),
+                    _ => String::new(),
+                };
+                writer.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<NatsSourceConfig>(
+            &format!("url = 'nats://{address}'\nsubject = 'foo'\nconnection_name = 'bar'"),
+            async {},
+        )
+        .await;
+    }
+
     #[test]
     fn output_schema_definition_vector_namespace() {
         let config = NatsSourceConfig {
@@ -405,7 +442,7 @@ mod integration_tests {
                 LogNamespace::Legacy,
                 Default::default(),
             )
-            .build()
+            .build(None)
             .unwrap();
             tokio::spawn(nats_source(
                 conf.clone(),

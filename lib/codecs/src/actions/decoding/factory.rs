@@ -117,7 +117,7 @@ mod tests {
             LogNamespace::Legacy,
             OperationalLimits::default(),
         )
-        .build()
+        .build(None)
         .unwrap()
     }
 

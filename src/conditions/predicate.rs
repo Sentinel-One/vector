@@ -42,6 +42,7 @@ impl ConditionalConfig for PredicateConfig {
     fn build(
         &self,
         _enrichment_tables: &vector_lib::enrichment::TableRegistry,
+        _envp: Option<&vector_lib::config::EnvNamePattern>,
     ) -> crate::Result<Condition> {
         let predicate = self.when.build()?;
         let pg_info = predicate.program_info();

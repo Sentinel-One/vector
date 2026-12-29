@@ -101,6 +101,7 @@ impl SourceConfig for FileDescriptorSourceConfig {
             cx.out,
             log_namespace,
             cx.globals.ops_limits,
+            cx.envp.as_ref(),
         )
     }
 
@@ -138,6 +139,19 @@ mod tests {
     #[test]
     fn generate_config() {
         crate::test_util::test_generate_config::<FileDescriptorSourceConfig>();
+    }
+
+    #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        let (read_fd, write_fd) = pipe().unwrap();
+        write(write_fd, b"foo\n").unwrap();
+        close(write_fd).unwrap();
+
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<FileDescriptorSourceConfig>(
+            &format!("fd = {read_fd}"),
+            async {},
+        )
+        .await;
     }
 
     #[tokio::test]

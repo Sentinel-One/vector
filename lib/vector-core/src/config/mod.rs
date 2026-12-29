@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 pub use telemetry::{init_telemetry, telemetry, Tags, Telemetry};
 pub use vector_common::config::ComponentKey;
 use vector_config::configurable_component;
+pub use vrl::compiler::EnvNamePattern;
 use vrl::value::Value;
 pub use timestamp::{TimestampFormat, TimePrecision, TimestampResolutionError};
 

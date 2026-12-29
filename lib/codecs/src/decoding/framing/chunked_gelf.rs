@@ -1435,7 +1435,7 @@ mod tests {
         two_chunks_message: ([BytesMut; 2], String),
     ) {
         let factory = chunked_gelf_decoding_config()
-            .build::<crate::actions::Stream>()
+            .build::<crate::actions::Stream>(None)
             .unwrap();
 
         assert_second_decoder_reassembles(factory.build(), factory.build(), two_chunks_message);
@@ -1447,7 +1447,7 @@ mod tests {
         two_chunks_message: ([BytesMut; 2], String),
     ) {
         let factory = chunked_gelf_decoding_config()
-            .build::<crate::actions::Datagram>()
+            .build::<crate::actions::Datagram>(None)
             .unwrap();
 
         assert_second_decoder_reassembles(

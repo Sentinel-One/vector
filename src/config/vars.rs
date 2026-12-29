@@ -1,7 +1,8 @@
-use std::{collections::HashMap, str::FromStr, sync::LazyLock};
+use std::{collections::HashMap, sync::LazyLock};
 
 use regex::{Captures, Regex};
 use toml::value::{Table, Value};
+use vector_lib::config::EnvNamePattern;
 
 // Environment variable names can have any characters from the Portable Character Set other
 // than NUL.  However, for Vector's interpolation, we are closer to what a shell supports which
@@ -19,42 +20,6 @@ pub static ENVIRONMENT_VARIABLE_INTERPOLATION_REGEX: LazyLock<Regex> = LazyLock:
     )
     .unwrap()
 });
-
-/// Names of the environment variables config may reference: a regex that has to match the whole name.
-#[derive(Clone, Debug)]
-pub struct EnvNamePattern {
-    pattern: String,
-    whole_name: Regex,
-}
-
-impl EnvNamePattern {
-    pub fn as_str(&self) -> &str {
-        &self.pattern
-    }
-
-    fn allows(&self, name: &str) -> bool {
-        self.whole_name.is_match(name)
-    }
-}
-
-impl FromStr for EnvNamePattern {
-    type Err = String;
-
-    fn from_str(pattern: &str) -> Result<Self, Self::Err> {
-        if pattern.is_empty() {
-            Err("pattern is empty".to_string())
-        } else {
-            // Parsed alone first, so that unbalanced parentheses cannot escape the anchored group.
-            Regex::new(pattern)
-                .and_then(|_| Regex::new(&format!(r"\A(?:{pattern})\z")))
-                .map(|whole_name| Self {
-                    pattern: pattern.to_owned(),
-                    whole_name,
-                })
-                .map_err(|error| error.to_string())
-        }
-    }
-}
 
 /// Which environment variables config may reference (`$VAR`, `${VAR}`).
 ///
@@ -76,6 +41,14 @@ pub enum ConfigInterpolation {
 impl ConfigInterpolation {
     pub fn from_flag(allowed: Option<EnvNamePattern>) -> Self {
         allowed.map_or(Self::Disabled, Self::Allowed)
+    }
+
+    /// The environment variables that may be read, for VRL to apply the same rule.
+    pub const fn envp(&self) -> Option<&EnvNamePattern> {
+        match self {
+            Self::Disabled => None,
+            Self::Allowed(names) => Some(names),
+        }
     }
 
     /// Interpolates environment variables into the string values of `table`, or, when disabled,
@@ -403,7 +376,7 @@ pub fn interpolate(input: &str, vars: &HashMap<String, String>) -> Result<String
 mod test {
     use toml::value::{Table, Value};
 
-    use super::{interpolate, ConfigInterpolation, EnvNamePattern};
+    use super::{interpolate, ConfigInterpolation};
 
     fn allowing(pattern: &str) -> ConfigInterpolation {
         ConfigInterpolation::Allowed(pattern.parse().unwrap())
@@ -607,45 +580,6 @@ mod test {
             allowing(".+").apply(table("p: \"${PATH}\"")),
             Ok(Table::from_iter([("p".to_string(), Value::String(path))]))
         );
-    }
-
-    #[test]
-    fn env_name_pattern_allows_only_names_it_matches_in_full() {
-        let names = [
-            "FOO_123",
-            "BAR",
-            "testFOO_123",
-            "testBAR",
-            "BAR_2",
-            "FOO_",
-            "foo_123",
-        ];
-        for pattern in ["FOO_.+|BAR", "^FOO_.+$|^BAR$"] {
-            let allowed = pattern.parse::<EnvNamePattern>().unwrap();
-            assert_eq!(
-                names
-                    .into_iter()
-                    .filter(|name| allowed.allows(name))
-                    .collect::<Vec<_>>(),
-                vec!["FOO_123", "BAR"],
-                "{pattern}"
-            );
-        }
-    }
-
-    #[test]
-    fn env_name_pattern_that_is_empty_or_not_a_regex_is_refused() {
-        assert_eq!(
-            "".parse::<EnvNamePattern>().err(),
-            Some("pattern is empty".to_string())
-        );
-        for (pattern, reason) in [
-            ("FOO_(", "unclosed group"),
-            ("FOO)|(?:.+", "unopened group"),
-        ] {
-            let error = pattern.parse::<EnvNamePattern>().unwrap_err();
-            assert!(error.contains(reason), "{pattern}: {error}");
-        }
     }
 
     #[test]

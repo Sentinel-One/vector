@@ -389,7 +389,9 @@ impl<'a> Builder<'a> {
                 schema_definitions,
                 self.extra_context.clone(),
                 self.config.local_access,
-                chkpt_store.clone());
+                self.config.envp.clone(),
+                chkpt_store.clone(),
+            );
             let source = source.inner.build(context).await;
             let server = match source {
                 Err(error) => {
@@ -506,6 +508,7 @@ impl<'a> Builder<'a> {
                 .inner
                 .outputs(
                     enrichment_tables.clone(),
+                    self.config.envp.as_ref(),
                     &input_definitions,
                     self.config.schema.log_namespace(),
                 )
@@ -524,11 +527,13 @@ impl<'a> Builder<'a> {
                 merged_schema_definition: merged_definition.clone(),
                 schema: self.config.schema,
                 extra_context: self.extra_context.clone(),
+                envp: self.config.envp.clone(),
             };
 
             let node = TransformNode::from_parts(
                 key.clone(),
                 enrichment_tables.clone(),
+                self.config.envp.as_ref(),
                 transform,
                 &input_definitions,
                 self.config.schema.log_namespace(),
@@ -867,6 +872,7 @@ impl TransformNode {
     pub fn from_parts(
         key: ComponentKey,
         enrichment_tables: vector_lib::enrichment::TableRegistry,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
         transform: &TransformOuter<OutputId>,
         schema_definition: &[(OutputId, Definition)],
         global_log_namespace: LogNamespace,
@@ -878,6 +884,7 @@ impl TransformNode {
             input_details: transform.inner.input(),
             outputs: transform.inner.outputs(
                 enrichment_tables,
+                envp,
                 schema_definition,
                 global_log_namespace,
             ),

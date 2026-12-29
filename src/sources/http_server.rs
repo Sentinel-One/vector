@@ -366,7 +366,7 @@ impl SourceConfig for SimpleHttpConfig {
         let log_namespace = cx.log_namespace(self.log_namespace);
         let decoder = self
             .get_decoding_config(cx.globals.ops_limits)?
-            .build()?
+            .build(cx.envp.as_ref())?
             .with_log_namespace(log_namespace);
 
         let source = SimpleHttpSource {
@@ -574,6 +574,19 @@ mod tests {
     #[test]
     fn generate_config() {
         crate::test_util::test_generate_config::<SimpleHttpConfig>();
+    }
+
+    #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        let address = next_addr();
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<SimpleHttpConfig>(
+            &format!("address = '{address}'"),
+            async {
+                wait_for_tcp(address).await;
+                send(address, "foo").await;
+            },
+        )
+        .await;
     }
 
     #[allow(clippy::too_many_arguments)]

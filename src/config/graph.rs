@@ -65,8 +65,9 @@ impl Graph {
         transforms: &IndexMap<ComponentKey, TransformOuter<String>>,
         sinks: &IndexMap<ComponentKey, SinkOuter<String>>,
         schema: schema::Options,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
     ) -> Result<Self, Vec<String>> {
-        Self::new_inner(sources, transforms, sinks, false, schema)
+        Self::new_inner(sources, transforms, sinks, false, schema, envp)
     }
 
     pub fn new_unchecked(
@@ -74,8 +75,9 @@ impl Graph {
         transforms: &IndexMap<ComponentKey, TransformOuter<String>>,
         sinks: &IndexMap<ComponentKey, SinkOuter<String>>,
         schema: schema::Options,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
     ) -> Self {
-        Self::new_inner(sources, transforms, sinks, true, schema).expect("errors ignored")
+        Self::new_inner(sources, transforms, sinks, true, schema, envp).expect("errors ignored")
     }
 
     fn new_inner(
@@ -84,6 +86,7 @@ impl Graph {
         sinks: &IndexMap<ComponentKey, SinkOuter<String>>,
         ignore_errors: bool,
         schema: schema::Options,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
     ) -> Result<Self, Vec<String>> {
         let mut graph = Graph::default();
         let mut errors = Vec::new();
@@ -105,6 +108,7 @@ impl Graph {
                     in_ty: transform.inner.input().data_type(),
                     outputs: transform.inner.outputs(
                         vector_lib::enrichment::TableRegistry::default(),
+                        envp,
                         &[(id.into(), schema::Definition::any())],
                         schema.log_namespace(),
                     ),

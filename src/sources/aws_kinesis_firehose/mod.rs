@@ -157,9 +157,13 @@ impl fmt::Display for Compression {
 impl SourceConfig for AwsKinesisFirehoseConfig {
     async fn build(&self, cx: SourceContext) -> crate::Result<super::Source> {
         let log_namespace = cx.log_namespace(self.log_namespace);
-        let decoder =
-            DecodingConfig::new(self.framing.clone(), self.decoding.clone(), log_namespace, cx.globals.ops_limits)
-                .build()?;
+        let decoder = DecodingConfig::new(
+            self.framing.clone(),
+            self.decoding.clone(),
+            log_namespace,
+            cx.globals.ops_limits,
+        )
+        .build(cx.envp.as_ref())?;
 
         let acknowledgements = cx.do_acknowledgements(self.acknowledgements);
 
@@ -348,6 +352,28 @@ mod tests {
     #[test]
     fn generate_config() {
         crate::test_util::test_generate_config::<AwsKinesisFirehoseConfig>();
+    }
+
+    #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        let address = next_addr();
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<AwsKinesisFirehoseConfig>(
+            &format!("address = '{address}'\nstore_access_key = false"),
+            async {
+                wait_for_tcp(address).await;
+                send(
+                    address,
+                    Utc::now(),
+                    vec![b"foo"],
+                    None,
+                    false,
+                    Compression::None,
+                )
+                .await
+                .unwrap();
+            },
+        )
+        .await;
     }
 
     /// OBE-11881: `build()` must not bind the listen port. In a containerized site the

@@ -261,8 +261,13 @@ impl SourceConfig for ExecConfig {
             .framing
             .clone()
             .unwrap_or_else(|| self.decoding.default_stream_framing());
-        let decoder = DecodingConfig::new(framing, self.decoding.clone(), log_namespace, cx.globals.ops_limits)
-            .build()?;
+        let decoder = DecodingConfig::new(
+            framing,
+            self.decoding.clone(),
+            log_namespace,
+            cx.globals.ops_limits,
+        )
+        .build(cx.envp.as_ref())?;
 
         match &self.mode {
             Mode::Scheduled => {

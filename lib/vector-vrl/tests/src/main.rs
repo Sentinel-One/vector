@@ -11,7 +11,7 @@ use vrl::test::{get_tests_from_functions, run_tests, Test, TestConfig};
 use chrono_tz::Tz;
 use clap::Parser;
 use glob::glob;
-use vrl::compiler::{CompileConfig, TimeZone, VrlRuntime};
+use vrl::compiler::{CompileConfig, EnvNamePattern, TimeZone, VrlRuntime};
 
 #[cfg(not(target_env = "msvc"))]
 #[global_allocator]
@@ -108,6 +108,7 @@ fn main() {
             let mut config = CompileConfig::default();
             let enrichment_table = test_enrichment::test_enrichment_table();
             config.set_custom(enrichment_table.clone());
+            config.set_custom(EnvNamePattern::any());
             (config, enrichment_table)
         },
         |registry| registry.finish_load(),

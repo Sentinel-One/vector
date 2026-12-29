@@ -30,6 +30,7 @@ impl ConditionalConfig for VrlConfig {
     fn build(
         &self,
         enrichment_tables: &vector_lib::enrichment::TableRegistry,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
     ) -> crate::Result<Condition> {
         // TODO(jean): re-add this to VRL
         // let constraint = TypeConstraint {
@@ -61,7 +62,7 @@ impl ConditionalConfig for VrlConfig {
             program,
             warnings,
             config: _,
-        } = compile_vrl(&self.source, &functions, &state, config).map_err(|diagnostics| {
+        } = compile_vrl(&self.source, &functions, &state, config, envp).map_err(|diagnostics| {
             Formatter::new(&self.source, diagnostics)
                 .colored()
                 .to_string()
@@ -258,13 +259,13 @@ mod test {
 
             assert_eq!(
                 config
-                    .build(&Default::default())
+                    .build(&Default::default(), None)
                     .map(|_| ())
                     .map_err(|e| e.to_string()),
                 build
             );
 
-            if let Ok(cond) = config.build(&Default::default()) {
+            if let Ok(cond) = config.build(&Default::default(), None) {
                 assert_eq!(
                     cond.check_with_context(event.clone()).0,
                     check.map_err(|e| e.to_string())
@@ -276,6 +277,24 @@ mod test {
     // OBE-11558: an array-rooted log event made `into_events` report a fan-out, which this
     // condition treated as an internal compiler error and panicked on. A transform panic becomes
     // a fatal ShutdownError that exits the whole daemon, so input shape alone could kill Vector.
+    #[test]
+    fn condition_reads_only_env_vars_its_pattern_allows() {
+        for (envp, expected) in [(None, false), (Some("FOO_.+"), false), (Some("PATH"), true)] {
+            let envp = envp.map(|names| names.parse().unwrap());
+            let condition = VrlConfig {
+                source: r#"(get_env_var("PATH") ?? "default") != "default""#.to_owned(),
+                runtime: Default::default(),
+            }
+            .build(&Default::default(), envp.as_ref())
+            .unwrap();
+            assert_eq!(
+                condition.check(log_event!["foo" => "bar"]).0,
+                expected,
+                "{envp:?}"
+            );
+        }
+    }
+
     // An event can arrive array-rooted over the native protobuf codec, and an *empty* array is
     // enough to trigger it.
     mod array_rooted_events {
@@ -295,7 +314,7 @@ mod test {
                 source: "true".to_owned(),
                 runtime: Default::default(),
             }
-            .build(&Default::default())
+            .build(&Default::default(), None)
             .expect("condition should build")
         }
 

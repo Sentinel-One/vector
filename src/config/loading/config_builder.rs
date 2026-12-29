@@ -21,6 +21,7 @@ impl ConfigBuilderLoader {
         Self {
             builder: ConfigBuilder {
                 secrets: load_options.secrets,
+                envp: load_options.interpolation.envp().cloned(),
                 ..ConfigBuilder::default()
             },
             secrets: None,
@@ -38,6 +39,7 @@ impl ConfigBuilderLoader {
         Self {
             builder: ConfigBuilder {
                 secrets: load_options.secrets,
+                envp: load_options.interpolation.envp().cloned(),
                 ..ConfigBuilder::default()
             },
             secrets: Some(secrets),

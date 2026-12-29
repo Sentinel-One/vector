@@ -123,7 +123,7 @@ impl SourceConfig for SocketConfig {
                     log_namespace,
                     cx.globals.ops_limits,
                 )
-                .build()?;
+                .build(cx.envp.as_ref())?;
 
                 let tcp = tcp::RawTcpSource::new(config.clone(), decoder, log_namespace);
                 let tls_config = config.tls().as_ref().map(|tls| tls.tls_config.clone());
@@ -156,8 +156,9 @@ impl SourceConfig for SocketConfig {
                     .framing()
                     .clone()
                     .unwrap_or_else(|| decoding.default_message_based_framing());
-                let decoder = DecodingConfig::new(framing, decoding, log_namespace, cx.globals.ops_limits)
-                    .build()?;
+                let decoder =
+                    DecodingConfig::new(framing, decoding, log_namespace, cx.globals.ops_limits)
+                        .build(cx.envp.as_ref())?;
                 Ok(udp::udp(
                     config,
                     decoder,
@@ -175,8 +176,9 @@ impl SourceConfig for SocketConfig {
                     .framing
                     .clone()
                     .unwrap_or_else(|| decoding.default_message_based_framing());
-                let decoder = DecodingConfig::new(framing, decoding, log_namespace, cx.globals.ops_limits)
-                    .build()?;
+                let decoder =
+                    DecodingConfig::new(framing, decoding, log_namespace, cx.globals.ops_limits)
+                        .build(cx.envp.as_ref())?;
 
                 unix::unix_datagram(config, decoder, cx.shutdown, cx.out, log_namespace)
             }
@@ -195,7 +197,7 @@ impl SourceConfig for SocketConfig {
                     log_namespace,
                     cx.globals.ops_limits,
                 )
-                .build()?;
+                .build(cx.envp.as_ref())?;
 
                 unix::unix_stream(config, decoder, cx.shutdown, cx.out, log_namespace)
             }
@@ -379,6 +381,7 @@ mod test {
         sources::util::net::SocketListenAddr,
         test_util::{
             bleed_probe, collect_n, collect_n_limited,
+            env_probe,
             components::{assert_source_compliance, SOCKET_PUSH_SOURCE_TAGS},
             next_addr, random_string, send_lines, send_lines_tls, wait_for_tcp,
         },
@@ -436,6 +439,72 @@ mod test {
     #[test]
     fn generate_config() {
         crate::test_util::test_generate_config::<SocketConfig>();
+    }
+
+    #[tokio::test]
+    async fn tcp_decoder_reads_env_var_the_context_allows() {
+        let address = next_addr();
+        env_probe::assert_decoder_reads_env_var::<SocketConfig>(
+            &format!("mode = 'tcp'\naddress = '{address}'"),
+            async {
+                wait_for_tcp(address).await;
+                send_lines(address, ["foo".to_owned()].into_iter()).await.unwrap();
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn udp_decoder_reads_env_var_the_context_allows() {
+        let address = next_addr();
+        env_probe::assert_decoder_reads_env_var::<SocketConfig>(
+            &format!("mode = 'udp'\naddress = '{address}'"),
+            async {
+                // Datagrams sent before the source has bound its socket are lost.
+                for _ in 0..20 {
+                    send_lines_udp(address, ["foo".to_owned()]);
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            },
+        )
+        .await;
+    }
+
+    #[cfg(unix)]
+    async fn wait_for_path(path: &std::path::Path) {
+        while !path.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_datagram_decoder_reads_env_var_the_context_allows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("foo");
+        env_probe::assert_decoder_reads_env_var::<SocketConfig>(
+            &format!("mode = 'unix_datagram'\npath = '{}'", path.display()),
+            async {
+                wait_for_path(&path).await;
+                send_lines_unix_datagram(path.clone(), &["foo"]).await;
+            },
+        )
+        .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_stream_decoder_reads_env_var_the_context_allows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("foo");
+        env_probe::assert_decoder_reads_env_var::<SocketConfig>(
+            &format!("mode = 'unix_stream'\npath = '{}'", path.display()),
+            async {
+                wait_for_path(&path).await;
+                send_lines_unix_stream(path.clone(), &["foo"]).await;
+            },
+        )
+        .await;
     }
 
     //////// TCP TESTS ////////
@@ -1073,7 +1142,9 @@ mod test {
                 HashMap::default(),
                 Default::default(),
                 vector_lib::config::LocalAccess::Enabled,
-                Arc::new(tokio::sync::Mutex::new(None))))
+                None,
+                Arc::new(tokio::sync::Mutex::new(None)),
+            ))
             .await
             .unwrap();
         let source_handle = tokio::spawn(server);

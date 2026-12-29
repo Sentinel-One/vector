@@ -152,6 +152,8 @@ pub struct SourceContext {
     /// used to pass shared settings or other data from outside the components.
     pub extra_context: ExtraContext,
     pub local_access: LocalAccess,
+    /// The environment variables VRL may read.
+    pub envp: Option<vector_lib::config::EnvNamePattern>,
     checkpoint_store: Arc<tokio::sync::Mutex<Option<CheckpointStore>>>,
 }
 
@@ -167,6 +169,7 @@ impl SourceContext {
         schema_definitions: HashMap<Option<String>, schema::Definition>,
         extra_context: ExtraContext,
         local_access: LocalAccess,
+        envp: Option<vector_lib::config::EnvNamePattern>,
         checkpoint_store: Arc<tokio::sync::Mutex<Option<CheckpointStore>>>,
     ) -> SourceContext {
         SourceContext {
@@ -180,6 +183,7 @@ impl SourceContext {
             schema,
             extra_context,
             local_access,
+            envp,
             checkpoint_store,
         }
     }
@@ -203,6 +207,7 @@ impl SourceContext {
                 schema: Default::default(),
                 extra_context: Default::default(),
                 local_access: LocalAccess::Enabled,
+                envp: None,
                 checkpoint_store: Arc::new(tokio::sync::Mutex::new(None)),
             },
             shutdown,
@@ -225,6 +230,7 @@ impl SourceContext {
             schema: Default::default(),
             extra_context: Default::default(),
             local_access: LocalAccess::Enabled,
+            envp: None,
             checkpoint_store: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }

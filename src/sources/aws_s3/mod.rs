@@ -10,6 +10,7 @@ use vector_lib::codecs::decoding::{
     DeserializerConfig, FramingConfig, NewlineDelimitedDecoderOptions,
 };
 use vector_lib::codecs::NewlineDelimitedDecoderConfig;
+use vector_lib::config::EnvNamePattern;
 use vector_lib::config::{LegacyKey, LogNamespace};
 use vector_lib::configurable::configurable_component;
 use vector_lib::lookup::owned_value_path;
@@ -141,6 +142,7 @@ impl SourceConfig for AwsS3Config {
                     &cx.proxy,
                     log_namespace,
                     cx.globals.ops_limits,
+                    cx.envp.as_ref(),
                 )
                 .await?
                 .run(cx, self.acknowledgements, log_namespace),
@@ -214,13 +216,18 @@ impl AwsS3Config {
         proxy: &ProxyConfig,
         log_namespace: LogNamespace,
         ops_limits: OperationalLimits,
+        envp: Option<&EnvNamePattern>,
     ) -> crate::Result<sqs::Ingestor> {
         let region = self.region.region();
         let endpoint = self.region.endpoint();
 
-        let decoder =
-            DecodingConfig::new(self.framing.clone(), self.decoding.clone(), log_namespace, ops_limits)
-                .build()?;
+        let decoder = DecodingConfig::new(
+            self.framing.clone(),
+            self.decoding.clone(),
+            log_namespace,
+            ops_limits,
+        )
+        .build(envp)?;
 
         match self.sqs {
             Some(ref sqs) => {
@@ -313,6 +320,34 @@ mod test {
     use tokio::io::AsyncReadExt;
 
     use super::*;
+
+    #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        let notification = serde_json::json!({"Records": [{
+            "eventVersion": "2.1",
+            "eventSource": "aws:s3",
+            "awsRegion": "us-east-1",
+            "eventName": "ObjectCreated:Put",
+            "eventTime": "2020-01-01T00:00:00Z",
+            "s3": {"bucket": {"name": "foo"}, "object": {"key": "bar"}}
+        }]});
+        let address =
+            crate::test_util::aws_probe::serve_one_message(&notification.to_string(), "baz\n")
+                .await;
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<AwsS3Config>(
+            &format!(
+                r#"
+                sqs.queue_url = "http://{address}/foo"
+                endpoint = "http://{address}"
+                region = "us-east-1"
+                auth.access_key_id = "foo"
+                auth.secret_access_key = "bar"
+                "#
+            ),
+            async {},
+        )
+        .await;
+    }
 
     #[test]
     fn determine_compression() {

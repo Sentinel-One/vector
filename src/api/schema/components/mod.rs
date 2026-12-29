@@ -293,6 +293,7 @@ pub fn update_config(config: &Config) {
                     transform.inner.as_ref(),
                     "".into(),
                     config.schema.log_namespace(),
+                    config.envp.as_ref(),
                 )
                 .map(|output| output.port.unwrap_or_else(|| DEFAULT_OUTPUT.to_string()))
                 .collect(),

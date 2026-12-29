@@ -202,7 +202,7 @@ vector-lib = { path = "lib/vector-lib", default-features = false, features = ["v
 vector-config = { path = "lib/vector-config" }
 vector-config-common = { path = "lib/vector-config-common" }
 vector-config-macros = { path = "lib/vector-config-macros" }
-vrl = { git = "https://github.com/Observo-Inc/vrl.git", rev = "7fcf21ae8e16bf6a5440b5a00c5d89cbfa58f228", features = ["arbitrary", "cli", "test", "test_framework"] }
+vrl = { git = "https://github.com/Observo-Inc/vrl.git", rev = "fba7642279d43d7f287534202f0e0d3679370ced", features = ["arbitrary", "cli", "test", "test_framework"] }
 wasserglas = { version = "0.1.0" }
 tracing = { version = "0.1.34", default-features = false }
 dyn-clone = { version = "1.0.17", default-features = false }

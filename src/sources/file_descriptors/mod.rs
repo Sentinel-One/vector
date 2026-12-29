@@ -10,6 +10,7 @@ use vector_lib::codecs::{
     decoding::{DeserializerConfig, FramingConfig},
     StreamDecodingError,
 };
+use vector_lib::config::EnvNamePattern;
 use vector_lib::configurable::NamedComponent;
 use vector_lib::internal_event::{
     ByteSize, BytesReceived, CountByteSize, InternalEventHandle as _, Protocol,
@@ -48,6 +49,7 @@ pub trait FileDescriptorConfig: NamedComponent {
         out: SourceSender,
         log_namespace: LogNamespace,
         ops_limits: OperationalLimits,
+        envp: Option<&EnvNamePattern>,
     ) -> crate::Result<crate::sources::Source>
     where
         R: Send + io::BufRead + 'static,
@@ -65,7 +67,7 @@ pub trait FileDescriptorConfig: NamedComponent {
             .framing()
             .unwrap_or_else(|| decoding.default_stream_framing());
         let decoder = DecodingConfig::new(framing, decoding, log_namespace, ops_limits)
-            .build::<Stream>()?
+            .build::<Stream>(envp)?
             .build();
 
         let (sender, receiver) = mpsc::channel(1024);

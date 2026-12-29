@@ -92,7 +92,7 @@ impl TransformConfig for SampleConfig {
             self.group_by.clone(),
             self.exclude
                 .as_ref()
-                .map(|condition| condition.build(&context.enrichment_tables))
+                .map(|condition| condition.build(&context.enrichment_tables, context.envp.as_ref()))
                 .transpose()?,
             self.sample_rate_key.clone(),
             self.sample_random,
@@ -106,6 +106,7 @@ impl TransformConfig for SampleConfig {
     fn outputs(
         &self,
         _: vector_lib::enrichment::TableRegistry,
+        _: Option<&vector_lib::config::EnvNamePattern>,
         input_definitions: &[(OutputId, schema::Definition)],
         _: LogNamespace,
     ) -> Vec<TransformOutput> {

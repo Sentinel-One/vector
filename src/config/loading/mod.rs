@@ -225,6 +225,7 @@ pub async fn load_from_paths_with_provider_and_secrets(
     builder.allow_component_limit_overrides = allow_component_limit_overrides;
     builder.local_access = local_access;
     builder.secrets = load_options.secrets;
+    builder.envp = load_options.interpolation.envp().cloned();
 
     let (new_config, build_warnings) = builder.build_with_warnings()?;
 
@@ -506,6 +507,57 @@ mod interpolation_tests {
         )
         .unwrap();
         assert_eq!(builder.global.data_dir, Some(home.into()));
+    }
+
+    #[test]
+    fn config_referencing_env_var_the_pattern_does_not_match_is_refused() {
+        let file = config_file("data_dir: \"${HOME}\"\n");
+        let options = || LoadOptions::from_flags(Some("FOO_.+".parse().unwrap()), false);
+        let refused = vec!["Env variable is not allowed. name = \"HOME\"".to_string()];
+        assert_eq!(
+            load_builder_from_paths(&paths(&file), options()).err(),
+            Some(refused.clone())
+        );
+        assert_eq!(
+            load_secret_backends_from_paths(&paths(&file), options()).err(),
+            Some(refused)
+        );
+    }
+
+    #[tokio::test]
+    async fn vrl_reads_only_env_vars_the_start_option_allows() {
+        crate::test_util::trace_init();
+        let file = config_file(
+            r#"
+transforms:
+  foo:
+    type: remap
+    inputs: []
+    source: '.transform = get_env_var("PATH") ?? "default"'
+tests:
+  - name: bar
+    inputs:
+      - insert_at: foo
+        type: vrl
+        source: '.input = get_env_var("PATH") ?? "default"'
+    outputs:
+      - extract_from: foo
+        conditions:
+          - type: vrl
+            source: |
+              condition = get_env_var("PATH") ?? "default"
+              .input == condition && .transform == condition && (condition != "default") == ALLOWED
+"#,
+        );
+        for (names, allowed) in [(None, false), (Some("FOO_.+"), false), (Some("PATH"), true)] {
+            let text = std::fs::read_to_string(file.path()).unwrap();
+            let file = config_file(&text.replace("ALLOWED", &allowed.to_string()));
+            let options = LoadOptions::from_flags(names.map(|names| names.parse().unwrap()), false);
+            let builder = load_builder_from_paths(&paths(&file), options).unwrap();
+            for test in crate::config::build_unit_tests(builder).await.unwrap() {
+                assert_eq!(test.run().await.errors, Vec::<String>::new(), "{names:?}");
+            }
+        }
     }
 
     #[test]

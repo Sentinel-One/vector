@@ -211,6 +211,7 @@ pub fn check_outputs(config: &ConfigBuilder) -> Result<(), Vec<String>> {
             transform.inner.as_ref(),
             key.clone(),
             config.schema.log_namespace(),
+            config.envp.as_ref(),
         )
         .any(|output| matches!(output.port, Some(output) if output == DEFAULT_OUTPUT))
         {
@@ -377,6 +378,7 @@ pub fn warnings(config: &Config) -> Vec<String> {
             transform.inner.as_ref(),
             key.clone(),
             config.schema.log_namespace(),
+            config.envp.as_ref(),
         )
         .map(|output| ("transform", output))
         .collect::<Vec<_>>()

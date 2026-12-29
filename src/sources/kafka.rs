@@ -332,9 +332,13 @@ impl SourceConfig for KafkaSourceConfig {
     async fn build(&self, cx: SourceContext) -> crate::Result<super::Source> {
         let log_namespace = cx.log_namespace(self.log_namespace);
 
-        let decoder =
-            DecodingConfig::new(self.framing.clone(), self.decoding.clone(), log_namespace, cx.globals.ops_limits)
-                .build()?;
+        let decoder = DecodingConfig::new(
+            self.framing.clone(),
+            self.decoding.clone(),
+            log_namespace,
+            cx.globals.ops_limits,
+        )
+        .build(cx.envp.as_ref())?;
         let acknowledgements = cx.do_acknowledgements(self.acknowledgements);
 
         if let Some(d) = self.drain_timeout_ms {
@@ -1416,6 +1420,42 @@ mod test {
         crate::test_util::test_generate_config::<KafkaSourceConfig>();
     }
 
+    #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        use rdkafka::{
+            mocking::MockCluster,
+            producer::{FutureProducer, FutureRecord},
+        };
+
+        let cluster = MockCluster::new(1).unwrap();
+        cluster.create_topic("foo", 1, 1).unwrap();
+        let brokers = cluster.bootstrap_servers();
+        let producer: FutureProducer = ClientConfig::new()
+            .set("bootstrap.servers", &brokers)
+            .create()
+            .unwrap();
+        producer
+            .send(
+                FutureRecord::to("foo").key("bar").payload("baz"),
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<KafkaSourceConfig>(
+            &format!(
+                r#"
+                bootstrap_servers = "{brokers}"
+                topics = ["foo"]
+                group_id = "bar"
+                auto_offset_reset = "earliest"
+                "#
+            ),
+            async {},
+        )
+        .await;
+    }
+
     pub(super) fn make_config(
         topic: &str,
         group: &str,
@@ -1838,7 +1878,7 @@ mod integration_test {
             log_namespace,
             Default::default(),
         )
-        .build()
+        .build(None)
         .unwrap();
 
         let (consumer, callback_rx) = create_consumer(&config, acknowledgements).unwrap();

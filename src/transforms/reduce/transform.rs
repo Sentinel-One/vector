@@ -188,6 +188,7 @@ impl Reduce {
     pub fn new(
         config: &ReduceConfig,
         enrichment_tables: &vector_lib::enrichment::TableRegistry,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
     ) -> crate::Result<Self> {
         if config.ends_when.is_some() && config.starts_when.is_some() {
             return Err("only one of `ends_when` and `starts_when` can be provided".into());
@@ -196,12 +197,12 @@ impl Reduce {
         let ends_when = config
             .ends_when
             .as_ref()
-            .map(|c| c.build(enrichment_tables))
+            .map(|c| c.build(enrichment_tables, envp))
             .transpose()?;
         let starts_when = config
             .starts_when
             .as_ref()
-            .map(|c| c.build(enrichment_tables))
+            .map(|c| c.build(enrichment_tables, envp))
             .transpose()?;
         let group_by = config.group_by.clone().into_iter().collect();
         let max_events = config.max_events.map(|max| max.into());
@@ -385,6 +386,7 @@ mod test {
             cfg
                 .outputs(
                 TableRegistry::default(),
+                None,
                 &[(OutputId::from("in"), Definition::default_legacy_namespace())],
                 LogNamespace::Legacy)[0]
                 .clone()
@@ -424,6 +426,7 @@ group_by = [ "request_id" ]
             let schema_definitions = reduce_config
                 .outputs(
                     vector_lib::enrichment::TableRegistry::default(),
+                    None,
                     &[("test".into(), input_definition)],
                     LogNamespace::Legacy,
                 )
@@ -1149,7 +1152,7 @@ merge_strategies.bar = "concat"
             "#,
         ))
         .unwrap();
-        let error = Reduce::new(&config, &TableRegistry::default()).unwrap_err();
+        let error = Reduce::new(&config, &TableRegistry::default(), None).unwrap_err();
         assert_eq!(
             error.to_string(),
             "Merge strategies with indexes are currently not supported. Path: `nested.msg[0]`"

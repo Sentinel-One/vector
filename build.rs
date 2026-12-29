@@ -119,6 +119,8 @@ fn main() {
     // re-run if the HEAD has changed. This is only necessary for non-release and nightly builds.
     #[cfg(not(feature = "nightly"))]
     println!("cargo:rerun-if-changed=.git/HEAD");
+    #[cfg(not(feature = "nightly"))]
+    println!("cargo:rerun-if-changed=.git/logs/HEAD");
 
     #[cfg(feature = "protobuf-build")]
     {

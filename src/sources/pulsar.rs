@@ -187,9 +187,13 @@ impl SourceConfig for PulsarSourceConfig {
         let log_namespace = cx.log_namespace(self.log_namespace);
 
         let consumer = self.create_consumer().await?;
-        let decoder =
-            DecodingConfig::new(self.framing.clone(), self.decoding.clone(), log_namespace, cx.globals.ops_limits)
-                .build()?;
+        let decoder = DecodingConfig::new(
+            self.framing.clone(),
+            self.decoding.clone(),
+            log_namespace,
+            cx.globals.ops_limits,
+        )
+        .build(cx.envp.as_ref())?;
         let acknowledgements = cx.do_acknowledgements(self.acknowledgements);
 
         Ok(Box::pin(pulsar_source(
@@ -579,7 +583,7 @@ mod integration_tests {
             LogNamespace::Legacy,
             Default::default(),
         )
-        .build()
+        .build(None)
         .unwrap();
 
         let mut producer = pulsar.producer().with_topic(topic).build().await.unwrap();

@@ -16,6 +16,20 @@ fn test_generate_config() {
     crate::test_util::test_generate_config::<ExecConfig>();
 }
 
+#[tokio::test]
+#[cfg(unix)]
+async fn decoder_reads_env_var_the_context_allows() {
+    crate::test_util::env_probe::assert_decoder_reads_env_var::<ExecConfig>(
+        r#"
+        mode = "scheduled"
+        command = ["echo", "foo"]
+        scheduled.exec_interval_secs = 1
+        "#,
+        async {},
+    )
+    .await;
+}
+
 #[test]
 fn test_scheduled_handle_event() {
     let config = standard_scheduled_test_config();
@@ -444,7 +458,7 @@ fn test_decoder() -> DecoderFactory<Stream> {
         LogNamespace::Legacy,
         Default::default(),
     )
-    .build()
+    .build(None)
     .unwrap()
 }
 
