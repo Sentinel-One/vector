@@ -158,7 +158,12 @@ fn poll_http(
 
             match http_request_to_config_builder(&url, tls_options.as_ref(), &headers, &proxy, load_options.clone()).await {
                 Ok(config_builder) => yield signal::SignalTo::ReloadFromConfigBuilder(config_builder),
-                Err(_) => {},
+                Err(errors) => for error in errors {
+                    error!(
+                        message = "Could not load configuration from the provider, keeping the current one.",
+                        %error,
+                        url = %config::ConfigOrigin::from_url(&url));
+                },
             };
 
             info!(
@@ -362,6 +367,52 @@ mod tests {
                 other => panic!("unexpected signal {other:?}"),
             }
         }
+    }
+
+    #[derive(Clone, Default)]
+    struct Logs(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Logs {
+        fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(text)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn refused_polled_config_is_logged_as_an_error() {
+        let logs = Logs::default();
+        let writer = logs.clone();
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::ERROR)
+                .with_writer(move || writer.clone())
+                .finish(),
+        );
+        let url = serve(&["", REFERENCING_HOME, ""]);
+        let (mut handler, mut signals) = SignalHandler::new();
+        provider(&url)
+            .build(&mut handler, options("HOME", &[]))
+            .await
+            .unwrap();
+        // The first config sent follows the refused one.
+        tokio::time::timeout(Duration::from_secs(20), signals.recv())
+            .await
+            .expect("provider must poll")
+            .unwrap();
+
+        let logs = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+        let refused = logs
+            .lines()
+            .filter(|line| line.contains(&disabled(url.as_str())))
+            .collect::<Vec<_>>();
+        assert_eq!(refused.len(), 1, "{logs}");
+        assert!(refused[0].contains("ERROR"), "{logs}");
+        assert!(refused[0].ends_with(&format!("url={url}")), "{logs}");
     }
 
     async fn load_through_bootstrap(
