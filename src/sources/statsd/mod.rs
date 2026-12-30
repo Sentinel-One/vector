@@ -206,12 +206,15 @@ impl SourceConfig for StatsdConfig {
                 )
             }
             #[cfg(unix)]
-            StatsdConfig::Unix(config) => statsd_unix(
-                config.clone(),
-                cx.shutdown,
-                cx.out,
-                cx.globals.ops_limits.framing.max_frame_length_bytes,
-            ),
+            StatsdConfig::Unix(config) => {
+                cx.local_access.require("`statsd` source in `unix` mode")?;
+                statsd_unix(
+                    config.clone(),
+                    cx.shutdown,
+                    cx.out,
+                    cx.globals.ops_limits.framing.max_frame_length_bytes,
+                )
+            }
         }
     }
 

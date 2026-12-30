@@ -6,6 +6,7 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 
 mod global_options;
+mod local_access;
 mod log_schema;
 pub mod output_id;
 pub mod proxy;
@@ -15,6 +16,7 @@ mod timestamp;
 
 use crate::event::LogEvent;
 pub use global_options::GlobalOptions;
+pub use local_access::{LocalAccess, LocalAccessDenied};
 pub use sph::SphConfig;
 pub use log_schema::{init_log_schema, log_schema, LogSchema};
 use lookup::{lookup_v2::ValuePath, path, PathPrefix};
@@ -23,6 +25,7 @@ use serde::{Deserialize, Serialize};
 pub use telemetry::{init_telemetry, telemetry, Tags, Telemetry};
 pub use vector_common::config::ComponentKey;
 use vector_config::configurable_component;
+pub use vrl::compiler::EnvNamePattern;
 use vrl::value::Value;
 pub use timestamp::{TimestampFormat, TimePrecision, TimestampResolutionError};
 

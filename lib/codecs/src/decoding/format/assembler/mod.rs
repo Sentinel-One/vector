@@ -111,9 +111,10 @@ impl AssembledDeserializerConfig {
     pub fn build(
         &self,
         limits: OperationalLimits,
+        envp: Option<&vector_core::config::EnvNamePattern>,
     ) -> vector_common::Result<AssembledDeserializerFactory> {
         Ok(AssembledDeserializerFactory {
-            inner: Box::new(self.deserializer.build(limits)?),
+            inner: Box::new(self.deserializer.build(limits, envp)?),
             program: Arc::new(Program::compile(
                 &self.assembler.process,
                 &self.assembler.flush.actions,

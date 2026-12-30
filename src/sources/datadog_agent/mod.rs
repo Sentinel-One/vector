@@ -184,9 +184,13 @@ impl SourceConfig for DatadogAgentConfig {
             .or_else(|| cx.schema_definitions.get(&None))
             .cloned();
 
-        let decoder =
-            DecodingConfig::new(self.framing.clone(), self.decoding.clone(), log_namespace, cx.globals.ops_limits)
-                .build()?;
+        let decoder = DecodingConfig::new(
+            self.framing.clone(),
+            self.decoding.clone(),
+            log_namespace,
+            cx.globals.ops_limits,
+        )
+        .build(cx.envp.as_ref())?;
 
         let tls = MaybeTlsSettings::from_config(self.tls.as_ref(), true)?;
         let source = DatadogAgentSource::new(

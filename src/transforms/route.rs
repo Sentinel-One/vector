@@ -30,7 +30,7 @@ impl Route {
         let (indexable, conditions) = config.route.iter().try_fold(
             (Vec::new(), Vec::new()),
             |(mut idx, mut cond), (name, any_cond)| -> crate::Result<_> {
-                match any_cond.build(&context.enrichment_tables)? {
+                match any_cond.build(&context.enrichment_tables, context.envp.as_ref())? {
                     Condition::Equality(eq) if eq.is_indexable() => idx.push((name.clone(), eq)),
                     other => cond.push((name.clone(), other)),
                 }
@@ -166,6 +166,7 @@ impl TransformConfig for RouteConfig {
     fn outputs(
         &self,
         _: vector_lib::enrichment::TableRegistry,
+        _: Option<&vector_lib::config::EnvNamePattern>,
         input_definitions: &[(OutputId, schema::Definition)],
         _: LogNamespace,
     ) -> Vec<TransformOutput> {

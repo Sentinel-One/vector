@@ -79,7 +79,7 @@ when:
 fn condition(yaml: &str) -> Condition {
     serde_yaml::from_str::<ConditionConfig>(yaml)
         .unwrap()
-        .build(&Default::default())
+        .build(&Default::default(), None)
         .unwrap()
 }
 

@@ -4,6 +4,7 @@ use serde_toml_merge::merge_into_table;
 use toml::{map::Map, value::Table};
 
 use super::{ComponentHint, Loader, Process};
+use crate::config::ConfigOrigin;
 
 pub struct SourceLoader {
     table: Table,
@@ -25,6 +26,11 @@ impl Process for SourceLoader {
             .map_err(|e| vec![e.to_string()])?;
 
         Ok(source_string)
+    }
+
+    /// Leaves environment variable references as written, to preserve the original config.
+    fn interpolate_env(&self, table: Table, _: &ConfigOrigin) -> Result<Table, Vec<String>> {
+        Ok(table)
     }
 
     /// Merge values by combining with the internal TOML `Table`.

@@ -1,7 +1,9 @@
 use std::{path::Path, time::Duration};
 
 use indexmap::IndexMap;
-use vector_lib::config::GlobalOptions;
+use vector_lib::config::{GlobalOptions, LocalAccess};
+
+use super::SecretsAccess;
 use vector_lib::configurable::configurable_component;
 
 use crate::{enrichment_tables::EnrichmentTables, providers::Providers, secrets::SecretBackends};
@@ -86,6 +88,24 @@ pub struct ConfigBuilder {
     #[serde(skip)]
     #[doc(hidden)]
     pub allow_component_limit_overrides: bool,
+
+    /// Not a config key: it comes from `--enable-local`, so a pipeline file cannot grant itself
+    /// access to host files, processes or Unix sockets.
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub local_access: LocalAccess,
+
+    /// Not a config key: it comes from `--enable-secrets`, so a pipeline file cannot grant itself
+    /// secret backends.
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub secrets: SecretsAccess,
+
+    /// Not a config key: it comes from `--enable-env`, so a pipeline file cannot grant
+    /// itself access to the process environment through VRL.
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub envp: Option<vector_lib::config::EnvNamePattern>,
 }
 
 impl From<Config> for ConfigBuilder {
@@ -104,6 +124,9 @@ impl From<Config> for ConfigBuilder {
             secret,
             graceful_shutdown_duration,
             allow_component_limit_overrides,
+            local_access,
+            secrets,
+            envp,
         } = config;
 
         let transforms = transforms
@@ -134,6 +157,9 @@ impl From<Config> for ConfigBuilder {
             graceful_shutdown_duration,
             allow_empty: false,
             allow_component_limit_overrides,
+            local_access,
+            secrets,
+            envp,
         }
     }
 }

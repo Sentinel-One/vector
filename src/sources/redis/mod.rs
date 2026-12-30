@@ -168,9 +168,13 @@ impl SourceConfig for RedisSourceConfig {
 
         let client = redis::Client::open(self.url.as_str()).context(ClientSnafu {})?;
         let connection_info = ConnectionInfo::from(client.get_connection_info());
-        let decoder =
-            DecodingConfig::new(self.framing.clone(), self.decoding.clone(), log_namespace, cx.globals.ops_limits)
-                .build()?;
+        let decoder = DecodingConfig::new(
+            self.framing.clone(),
+            self.decoding.clone(),
+            log_namespace,
+            cx.globals.ops_limits,
+        )
+        .build(cx.envp.as_ref())?;
 
         let bytes_received = register!(BytesReceived::from(Protocol::from(
             connection_info.protocol
@@ -305,6 +309,34 @@ mod test {
     #[test]
     fn generate_config() {
         crate::test_util::test_generate_config::<RedisSourceConfig>();
+    }
+
+    #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            loop {
+                let read = stream.read(&mut request).await.unwrap();
+                let request = String::from_utf8_lossy(&request[..read]);
+                let reply = if request.contains("BLPOP") {
+                    "*2\r\n$3\r\nfoo\r\n$3\r\nbar\r\n".to_string()
+                } else {
+                    "+OK\r\n".repeat(request.matches("SETINFO").count())
+                };
+                stream.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<RedisSourceConfig>(
+            &format!("url = 'redis://{address}'\nkey = 'foo'"),
+            async {},
+        )
+        .await;
     }
 }
 

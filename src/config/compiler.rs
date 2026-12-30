@@ -57,9 +57,16 @@ pub fn compile(mut builder: ConfigBuilder) -> Result<(Config, Vec<String>), Vec<
         graceful_shutdown_duration,
         allow_empty: _,
         allow_component_limit_overrides,
+        local_access,
+        secrets,
+        envp,
     } = builder;
 
-    let graph = match Graph::new(&sources, &transforms, &sinks, schema) {
+    if let Err(secret_errors) = secrets.check_backends(secret.keys()) {
+        errors.extend(secret_errors);
+    }
+
+    let graph = match Graph::new(&sources, &transforms, &sinks, schema, envp.as_ref()) {
         Ok(graph) => graph,
         Err(graph_errors) => {
             errors.extend(graph_errors);
@@ -111,6 +118,9 @@ pub fn compile(mut builder: ConfigBuilder) -> Result<(Config, Vec<String>), Vec<
             secret,
             graceful_shutdown_duration,
             allow_component_limit_overrides,
+            local_access,
+            secrets,
+            envp,
         };
 
         config.propagate_acknowledgements()?;
@@ -138,7 +148,12 @@ pub(crate) fn expand_globs(config: &mut ConfigBuilder) {
                 })
         })
         .chain(config.transforms.iter().flat_map(|(key, t)| {
-            get_transform_output_ids(t.inner.as_ref(), key.clone(), config.schema.log_namespace())
+            get_transform_output_ids(
+                t.inner.as_ref(),
+                key.clone(),
+                config.schema.log_namespace(),
+                config.envp.as_ref(),
+            )
         }))
         .map(|output_id| output_id.to_string())
         .collect::<IndexSet<String>>();

@@ -212,7 +212,7 @@ pub async fn assert_sent_bytes_series_after_build(config: impl crate::config::Si
     init_test();
 
     let (_sink, _healthcheck) = config
-        .build(crate::config::SinkContext::default())
+        .build(sink_context().await)
         .await
         .expect("sink should build");
 
@@ -494,7 +494,10 @@ where
 /// Async so the context, and its sent-bytes counter, is created only after the compliance wrapper
 /// resets the metrics registry: `sink_context().then(|cx| config.build(cx))`.
 pub async fn sink_context() -> crate::config::SinkContext {
-    crate::config::SinkContext::default()
+    crate::config::SinkContext {
+        local_access: vector_lib::config::LocalAccess::Enabled,
+        ..Default::default()
+    }
 }
 
 /// Builds the sink inside the compliance wrapper, after it resets the metrics registry, so handles

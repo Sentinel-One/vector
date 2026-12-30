@@ -261,6 +261,24 @@ mod tests {
     use vector_lib::lookup::path;
 
     #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        let address = crate::test_util::aws_probe::serve_one_message("foo", "").await;
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<AwsSqsConfig>(
+            &format!(
+                r#"
+                queue_url = "http://{address}/foo"
+                endpoint = "http://{address}"
+                region = "us-east-1"
+                auth.access_key_id = "foo"
+                auth.secret_access_key = "bar"
+                "#
+            ),
+            async {},
+        )
+        .await;
+    }
+
+    #[tokio::test]
     async fn test_decode_vector_namespace() {
         let config = AwsSqsConfig {
             log_namespace: Some(true),
@@ -280,7 +298,7 @@ mod tests {
                 LogNamespace::Vector,
                 Default::default(),
             )
-            .build::<crate::codecs::Stream>()
+            .build::<crate::codecs::Stream>(None)
             .unwrap()
             .build(),
             "aws_sqs",
@@ -335,7 +353,7 @@ mod tests {
                 LogNamespace::Legacy,
                 Default::default(),
             )
-            .build::<crate::codecs::Stream>()
+            .build::<crate::codecs::Stream>(None)
             .unwrap()
             .build(),
             "aws_sqs",

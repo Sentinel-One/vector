@@ -487,7 +487,7 @@ fn condition_contains(key: &str, needle: &str) -> Condition {
     };
 
     vrl_config
-        .build(&Default::default())
+        .build(&Default::default(), None)
         .expect("should not fail to build VRL condition")
 }
 

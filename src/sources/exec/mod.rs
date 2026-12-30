@@ -252,6 +252,7 @@ impl ExecConfig {
 #[typetag::serde(name = "exec")]
 impl SourceConfig for ExecConfig {
     async fn build(&self, cx: SourceContext) -> crate::Result<super::Source> {
+        cx.local_access.require("`exec` source")?;
         self.validate()?;
         let hostname = get_hostname();
         let log_namespace = cx.log_namespace(self.log_namespace);
@@ -260,8 +261,13 @@ impl SourceConfig for ExecConfig {
             .framing
             .clone()
             .unwrap_or_else(|| self.decoding.default_stream_framing());
-        let decoder = DecodingConfig::new(framing, self.decoding.clone(), log_namespace, cx.globals.ops_limits)
-            .build()?;
+        let decoder = DecodingConfig::new(
+            framing,
+            self.decoding.clone(),
+            log_namespace,
+            cx.globals.ops_limits,
+        )
+        .build(cx.envp.as_ref())?;
 
         match &self.mode {
             Mode::Scheduled => {

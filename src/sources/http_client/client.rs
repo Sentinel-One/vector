@@ -190,7 +190,7 @@ impl SourceConfig for HttpClientConfig {
         // build the decoder
         let decoder = self
             .get_decoding_config(Some(log_namespace), cx.globals.ops_limits)
-            .build()?;
+            .build(cx.envp.as_ref())?;
 
         let content_type = self.decoding.content_type(&self.framing).to_string();
 

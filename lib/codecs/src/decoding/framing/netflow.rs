@@ -1310,7 +1310,7 @@ mod tests {
     #[test]
     fn netflow_datagram_decoders_for_same_peer_share_templates() {
         let factory = netflow_decoding_config()
-            .build::<crate::actions::Datagram>()
+            .build::<crate::actions::Datagram>(None)
             .unwrap();
         let peer = "10.0.0.1".parse().unwrap();
 
@@ -1323,7 +1323,7 @@ mod tests {
     #[test]
     fn netflow_datagram_decoders_for_different_peers_do_not_share_templates() {
         let factory = netflow_decoding_config()
-            .build::<crate::actions::Datagram>()
+            .build::<crate::actions::Datagram>(None)
             .unwrap();
 
         decoded_text(
@@ -1341,7 +1341,7 @@ mod tests {
     #[test]
     fn netflow_stream_decoders_do_not_share_templates() {
         let factory = netflow_decoding_config()
-            .build::<crate::actions::Stream>()
+            .build::<crate::actions::Stream>(None)
             .unwrap();
 
         decoded_text(factory.build(), &v9_template(256, &honest_fields()));
@@ -1353,7 +1353,7 @@ mod tests {
     #[test]
     fn netflow_stream_decoder_keeps_templates_across_its_own_frames() {
         let factory = netflow_decoding_config()
-            .build::<crate::actions::Stream>()
+            .build::<crate::actions::Stream>(None)
             .unwrap();
         let mut decoder = factory.build();
 

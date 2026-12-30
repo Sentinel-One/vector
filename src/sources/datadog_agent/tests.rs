@@ -137,7 +137,7 @@ fn bytes_decoder_factory() -> DecoderFactory<StreamScope> {
         LogNamespace::Legacy,
         Default::default(),
     )
-    .build()
+    .build(None)
     .unwrap()
 }
 
@@ -168,7 +168,7 @@ fn decode_log_body_messages_do_not_share_json_paths_state() {
         LogNamespace::Legacy,
         Default::default(),
     )
-    .build()
+    .build(None)
     .unwrap();
     let source = DatadogAgentSource::new(
         true,
@@ -255,6 +255,28 @@ fn test_decode_log_body_empty_object() {
 #[test]
 fn generate_config() {
     crate::test_util::test_generate_config::<DatadogAgentConfig>();
+}
+
+#[tokio::test]
+async fn decoder_reads_env_var_the_context_allows() {
+    let address = next_addr();
+    crate::test_util::env_probe::assert_decoder_reads_env_var::<DatadogAgentConfig>(
+        &format!("address = '{address}'"),
+        async {
+            wait_for_tcp(address).await;
+            let message = serde_json::json!([{
+                "message": "foo", "status": "", "timestamp": 0, "hostname": "", "service": "",
+                "ddsource": "", "ddtags": ""
+            }]);
+            reqwest::Client::new()
+                .post(format!("http://{address}/api/v2/logs"))
+                .json(&message)
+                .send()
+                .await
+                .unwrap();
+        },
+    )
+    .await;
 }
 
 /// OBE-11881: `build()` must not bind the listen port. In a containerized site the

@@ -146,17 +146,18 @@ impl ConditionConfig {
     pub fn build(
         &self,
         enrichment_tables: &vector_lib::enrichment::TableRegistry,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
     ) -> crate::Result<Condition> {
         match self {
             ConditionConfig::IsLog => Ok(Condition::IsLog),
             ConditionConfig::IsMetric => Ok(Condition::IsMetric),
             ConditionConfig::IsTrace => Ok(Condition::IsTrace),
-            ConditionConfig::Vrl(x) => x.build(enrichment_tables),
-            ConditionConfig::DatadogSearch(x) => x.build(enrichment_tables),
+            ConditionConfig::Vrl(x) => x.build(enrichment_tables, envp),
+            ConditionConfig::DatadogSearch(x) => x.build(enrichment_tables, envp),
             ConditionConfig::AlwaysPass => Ok(Condition::AlwaysPass),
             ConditionConfig::AlwaysFail => Ok(Condition::AlwaysFail),
-            ConditionConfig::Equality(x) => x.build(enrichment_tables),
-            ConditionConfig::Predicate(x) => x.build(enrichment_tables),
+            ConditionConfig::Equality(x) => x.build(enrichment_tables, envp),
+            ConditionConfig::Predicate(x) => x.build(enrichment_tables, envp),
         }
     }
 }
@@ -185,6 +186,7 @@ pub trait ConditionalConfig: std::fmt::Debug + Send + Sync + dyn_clone::DynClone
     fn build(
         &self,
         enrichment_tables: &vector_lib::enrichment::TableRegistry,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
     ) -> crate::Result<Condition>;
 }
 
@@ -224,6 +226,7 @@ impl AnyCondition {
     pub fn build(
         &self,
         enrichment_tables: &vector_lib::enrichment::TableRegistry,
+        envp: Option<&vector_lib::config::EnvNamePattern>,
     ) -> crate::Result<Condition> {
         match self {
             AnyCondition::String(s) => {
@@ -231,9 +234,9 @@ impl AnyCondition {
                     source: s.clone(),
                     runtime: Default::default(),
                 };
-                vrl_config.build(enrichment_tables)
+                vrl_config.build(enrichment_tables, envp)
             }
-            AnyCondition::Map(m) => m.build(enrichment_tables),
+            AnyCondition::Map(m) => m.build(enrichment_tables, envp),
         }
     }
 }

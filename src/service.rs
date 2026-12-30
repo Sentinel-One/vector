@@ -54,6 +54,27 @@ struct InstallOpts {
         value_delimiter(',')
     )]
     config_dirs: Vec<PathBuf>,
+
+    /// Run the service with `--enable-local`.
+    #[arg(long)]
+    enable_local: bool,
+
+    /// Run the service with this `--enable-env`, and check its config that way.
+    #[arg(long, value_name = "REGEX", require_equals = true)]
+    enable_env: Option<config::EnvNamePattern>,
+
+    /// Run the service with this `--enable-interpolation`, and check its config that way.
+    #[arg(
+        long,
+        value_name = "all|URL",
+        require_equals = true,
+        requires = "enable_env"
+    )]
+    enable_interpolation: Vec<config::ConfigOriginPattern>,
+
+    /// Run the service with `--enable-secrets`, and check its config that way.
+    #[arg(long)]
+    enable_secrets: bool,
 }
 
 impl InstallOpts {
@@ -64,7 +85,13 @@ impl InstallOpts {
 
         let current_exe = ::std::env::current_exe().unwrap();
         let config_paths = self.config_paths_with_formats();
-        let arguments = create_service_arguments(&config_paths).unwrap();
+        let load_options = config::LoadOptions::from_flags(
+            self.enable_env.clone(),
+            self.enable_interpolation.clone(),
+            self.enable_secrets,
+        );
+        let arguments =
+            create_service_arguments(&config_paths, self.enable_local, load_options).unwrap();
 
         ServiceInfo {
             name: OsString::from(service_name),
@@ -249,9 +276,13 @@ fn control_service(service: &ServiceInfo, action: ControlAction) -> exitcode::Ex
     }
 }
 
-fn create_service_arguments(config_paths: &[config::ConfigPath]) -> Option<Vec<OsString>> {
+fn create_service_arguments(
+    config_paths: &[config::ConfigPath],
+    enable_local: bool,
+    load_options: config::LoadOptions,
+) -> Option<Vec<OsString>> {
     let config_paths = config::process_paths(config_paths)?;
-    match config::load_from_paths(&config_paths) {
+    match config::load_from_paths(&config_paths, load_options.clone()) {
         Ok(_) => Some(
             config_paths
                 .iter()
@@ -269,11 +300,56 @@ fn create_service_arguments(config_paths: &[config::ConfigPath]) -> Option<Vec<O
                         vec![OsString::from("--config-dir"), path.as_os_str().into()]
                     }
                 })
+                .chain(enable_local.then(|| OsString::from("--enable-local")))
+                .chain(load_options.start_options().into_iter().map(OsString::from))
                 .collect::<Vec<OsString>>(),
         ),
         Err(errs) => {
             handle_config_errors(errs);
             None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use clap::Parser;
+
+    use super::InstallOpts;
+
+    #[test]
+    fn installed_service_starts_with_only_the_options_given_to_install() {
+        let mut file = tempfile::Builder::new().suffix(".yaml").tempfile().unwrap();
+        file.write_all(
+            b"sources: {foo: {type: test_basic}}\nsinks: {bar: {type: test_basic, inputs: [foo]}}\n",
+        )
+        .unwrap();
+        let path = file.path().to_str().unwrap();
+        for options in [
+            &[][..],
+            &["--enable-local"],
+            &[
+                "--enable-local",
+                "--enable-env=FOO",
+                "--enable-interpolation=all",
+                "--enable-secrets",
+            ],
+        ] {
+            let config = ["--config-yaml", path];
+            let install = InstallOpts::parse_from(
+                std::iter::once("install")
+                    .chain(config)
+                    .chain(options.iter().copied()),
+            );
+            assert_eq!(
+                install.service_info().launch_arguments,
+                config
+                    .into_iter()
+                    .chain(options.iter().copied())
+                    .collect::<Vec<_>>()
+            );
         }
     }
 }

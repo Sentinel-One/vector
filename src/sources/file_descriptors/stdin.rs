@@ -88,6 +88,7 @@ impl SourceConfig for StdinConfig {
             cx.out,
             log_namespace,
             cx.globals.ops_limits,
+            cx.envp.as_ref(),
         )
     }
 
@@ -140,6 +141,7 @@ mod tests {
                     tx,
                     LogNamespace::Legacy,
                     OperationalLimits::default(),
+                    None,
                 )
                 .unwrap()
                 .await
@@ -187,6 +189,7 @@ mod tests {
                     tx,
                     LogNamespace::Vector,
                     OperationalLimits::default(),
+                    None,
                 )
                 .unwrap()
                 .await
@@ -243,6 +246,7 @@ mod tests {
                 tx,
                 LogNamespace::Legacy,
                 limits,
+                None,
             )
             .unwrap()
             .await

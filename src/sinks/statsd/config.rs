@@ -123,6 +123,11 @@ impl GenerateConfig for StatsdSinkConfig {
 #[typetag::serde(name = "statsd")]
 impl SinkConfig for StatsdSinkConfig {
     async fn build(&self, cx: SinkContext) -> crate::Result<(VectorSink, Healthcheck)> {
+        match self.mode {
+            #[cfg(unix)]
+            Mode::Unix(_) => cx.local_access.require("`statsd` sink in `unix` mode")?,
+            Mode::Tcp(_) | Mode::Udp(_) => (),
+        }
         let batcher_settings = self.batch.into_batcher_settings()?;
 
         let socket_mode = self.mode.as_socket_mode();

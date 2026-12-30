@@ -1,7 +1,7 @@
 use crate::decoding::{DeserializerConfig, FramingConfig};
 use serde::{Deserialize, Serialize};
 use vector_common::limits::OperationalLimits;
-use vector_core::config::LogNamespace;
+use vector_core::config::{EnvNamePattern, LogNamespace};
 
 use super::{DecoderFactory, Scope};
 
@@ -49,10 +49,16 @@ impl DecodingConfig {
     }
 
     /// Builds a `DecoderFactory` from the provided configuration.
-    pub fn build<S: Scope>(&self) -> vector_common::Result<DecoderFactory<S>> {
+    ///
+    /// `envp` matches the environment variables a VRL decoder may read. It is not part of the
+    /// config, so that only whoever starts the process can set it.
+    pub fn build<S: Scope>(
+        &self,
+        envp: Option<&EnvNamePattern>,
+    ) -> vector_common::Result<DecoderFactory<S>> {
         Ok(DecoderFactory::new(
             self.framing.build(self.operational_limits),
-            self.decoding.build(self.operational_limits)?,
+            self.decoding.build(self.operational_limits, envp)?,
             self.log_namespace,
         ))
     }
@@ -66,7 +72,10 @@ mod tests {
     use vector_core::config::LogNamespace;
 
     use super::DecodingConfig;
-    use crate::decoding::{DeserializerConfig, FramingConfig, NewlineDelimitedDecoderConfig};
+    use crate::decoding::{
+        format::{VrlDeserializerConfig, VrlDeserializerOptions},
+        DeserializerConfig, FramingConfig, NewlineDelimitedDecoderConfig,
+    };
 
     fn newline_decoder_capped_at(max_frame_length_bytes: usize) -> super::super::Decoder {
         let limits = OperationalLimits {
@@ -79,7 +88,7 @@ mod tests {
             LogNamespace::Legacy,
             limits,
         )
-        .build::<super::super::Stream>()
+        .build::<super::super::Stream>(None)
         .unwrap()
         .build()
     }
@@ -102,5 +111,40 @@ mod tests {
             events[0].as_log().get_message().unwrap(),
             &vrl::value::Value::from("a".repeat(5000))
         );
+    }
+
+    #[test]
+    fn vrl_decoder_reads_only_env_vars_the_pattern_given_to_build_allows() {
+        let path = std::env::var("PATH").expect("PATH must be set for this test");
+        let config = DecodingConfig::new(
+            FramingConfig::NewlineDelimited(NewlineDelimitedDecoderConfig::new()),
+            DeserializerConfig::Vrl(VrlDeserializerConfig {
+                vrl: VrlDeserializerOptions {
+                    source: r#". = { "env": get_env_var("PATH") ?? "default" }"#.to_string(),
+                    timezone: None,
+                },
+            }),
+            LogNamespace::Legacy,
+            OperationalLimits::default(),
+        );
+        for (envp, expected) in [
+            (None, "default"),
+            (Some("FOO_.+"), "default"),
+            (Some("PATH"), path.as_str()),
+        ] {
+            let envp = envp.map(|names| names.parse().unwrap());
+            let (events, _) = config
+                .build::<super::super::Stream>(envp.as_ref())
+                .unwrap()
+                .build()
+                .decode(&mut BytesMut::from("foo\n"))
+                .unwrap()
+                .expect("a complete frame must decode");
+            assert_eq!(
+                events[0].as_log().get("env"),
+                Some(&vrl::value::Value::from(expected)),
+                "{envp:?}"
+            );
+        }
     }
 }

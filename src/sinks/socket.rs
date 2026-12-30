@@ -142,6 +142,7 @@ impl SinkConfig for SocketSinkConfig {
             }
             #[cfg(unix)]
             Mode::UnixStream(UnixMode { config, encoding }) => {
+                cx.local_access.require("`socket` sink in `unix_stream` mode")?;
                 let transformer = encoding.transformer();
                 let (framer, serializer) = encoding.build(SinkType::StreamBased)?;
                 let encoder = Encoder::<Framer>::new(framer, serializer);
@@ -154,6 +155,7 @@ impl SinkConfig for SocketSinkConfig {
             }
             #[cfg(unix)]
             Mode::UnixDatagram(UnixMode { config, encoding }) => {
+                cx.local_access.require("`socket` sink in `unix_datagram` mode")?;
                 let transformer = encoding.transformer();
                 let (framer, serializer) = encoding.build(SinkType::StreamBased)?;
                 let encoder = Encoder::<Framer>::new(framer, serializer);
@@ -263,7 +265,7 @@ mod test {
         };
 
         assert_sink_compliance(&SINK_TAGS, async move {
-            let context = SinkContext::default();
+            let context = sink_context().await;
             let (sink, _healthcheck) = config.build(context).await.unwrap();
 
             let event = Event::Log(LogEvent::from("raw log line"));
@@ -429,7 +431,7 @@ mod test {
         let (expected, events) = random_metrics_with_stream(10, None, None);
 
         assert_sink_compliance(&SINK_TAGS, async move {
-            let context = SinkContext::default();
+            let context = sink_context().await;
             let (sink, _healthcheck) = config.build(context).await.unwrap();
 
             sink.run(events).await

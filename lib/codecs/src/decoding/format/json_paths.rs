@@ -1619,7 +1619,10 @@ mod tests {
                 );
                 let cfg: DeserializerConfig = toml::from_str(&toml_config)
                     .unwrap_or_else(|e| panic!("toml parse for key {:?}: {}", key, e));
-                let deser = cfg.build(OperationalLimits::default()).unwrap().build();
+                let deser = cfg
+                    .build(OperationalLimits::default(), None)
+                    .unwrap()
+                    .build();
                 let events = match deser {
                     Deserializer::JsonPaths(mut d) => {
                         d.parse(Bytes::from(input), LogNamespace::Vector).unwrap()

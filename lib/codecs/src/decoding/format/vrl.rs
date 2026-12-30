@@ -49,7 +49,12 @@ pub struct VrlDeserializerOptions {
 
 impl VrlDeserializerConfig {
     /// Build a `VrlDeserializerFactory` from this configuration, compiling the program once.
-    pub fn build(&self) -> vector_common::Result<VrlDeserializerFactory> {
+    ///
+    /// `envp` are the environment variables the program may read.
+    pub fn build(
+        &self,
+        envp: Option<&vector_core::config::EnvNamePattern>,
+    ) -> vector_common::Result<VrlDeserializerFactory> {
         let state = TypeState {
             local: Default::default(),
             external: ExternalEnv::default(),
@@ -60,7 +65,13 @@ impl VrlDeserializerConfig {
         #[cfg(feature = "observo")]
         let fns = fns.into_iter().chain(obvrl::all()).collect::<Vec<_>>();
 
-        match compile_vrl(&self.vrl.source, &fns, &state, CompileConfig::default()) {
+        match compile_vrl(
+            &self.vrl.source,
+            &fns,
+            &state,
+            CompileConfig::default(),
+            envp,
+        ) {
             Ok(result) => Ok(VrlDeserializerFactory {
                 program: Arc::new(result.program),
                 timezone: self.vrl.timezone.unwrap_or(TimeZone::Local),
@@ -173,7 +184,7 @@ mod tests {
                 timezone: None,
             },
         }
-        .build()
+        .build(None)
         .expect("Failed to build VrlDeserializer")
         .build()
     }
@@ -352,7 +363,7 @@ mod tests {
                 timezone: None,
             },
         }
-        .build()
+        .build(None)
         .unwrap_err()
         .to_string();
         assert!(error.contains("error[E203]: syntax error"));
@@ -422,5 +433,34 @@ mod tests {
             .parse(Bytes::from("a,b"), LogNamespace::Vector)
             .unwrap_err();
         assert!(decoder.runtime.is_empty());
+    }
+
+    #[test]
+    fn decoder_reads_only_env_vars_its_pattern_allows() {
+        let path = std::env::var("PATH").expect("PATH must be set for this test");
+        for (envp, expected) in [
+            (None, "default"),
+            (Some("FOO_.+"), "default"),
+            (Some("PATH"), path.as_str()),
+        ] {
+            let envp = envp.map(|names| names.parse().unwrap());
+            let mut decoder = VrlDeserializerConfig {
+                vrl: VrlDeserializerOptions {
+                    source: r#". = { "env": get_env_var("PATH") ?? "default" }"#.to_string(),
+                    timezone: None,
+                },
+            }
+            .build(envp.as_ref())
+            .unwrap()
+            .build();
+            let events = decoder
+                .parse(Bytes::from("foo"), LogNamespace::Vector)
+                .unwrap();
+            assert_eq!(
+                events[0].as_log().get("env"),
+                Some(&Value::from(expected)),
+                "{envp:?}"
+            );
+        }
     }
 }

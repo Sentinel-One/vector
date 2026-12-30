@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use vrl::compiler::runtime::{Runtime, Terminate};
 use vrl::compiler::TimeZone;
-use vrl::compiler::{compile_with_state, CompileConfig, TargetValue, TypeState};
+use vrl::compiler::{compile_with_state, CompileConfig, EnvNamePattern, TargetValue, TypeState};
 use vrl::diagnostic::DiagnosticList;
 use vrl::diagnostic::Formatter;
 use vrl::value::Secrets;
@@ -84,7 +84,8 @@ fn compile(mut input: Input) -> Result<VrlCompileResult, VrlDiagnosticResult> {
     let event = &mut input.event;
     let state = TypeState::default();
     let mut runtime = Runtime::default();
-    let config = CompileConfig::default();
+    let mut config = CompileConfig::default();
+    config.set_custom(EnvNamePattern::any());
     let timezone = TimeZone::default();
 
     let mut target_value = TargetValue {

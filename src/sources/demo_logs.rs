@@ -413,9 +413,13 @@ impl SourceConfig for DemoLogsConfig {
         let log_namespace = cx.log_namespace(self.log_namespace);
 
         self.format.validate()?;
-        let decoder =
-            DecodingConfig::new(self.framing.clone(), self.decoding.clone(), log_namespace, cx.globals.ops_limits)
-                .build()?;
+        let decoder = DecodingConfig::new(
+            self.framing.clone(),
+            self.decoding.clone(),
+            log_namespace,
+            cx.globals.ops_limits,
+        )
+        .build(cx.envp.as_ref())?;
 
         let gen_ctx = self.format.build_gen_ctx()?;
 
@@ -495,6 +499,20 @@ mod tests {
         crate::test_util::test_generate_config::<DemoLogsConfig>();
     }
 
+    #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<DemoLogsConfig>(
+            r#"
+            format = "shuffle"
+            lines = ["foo"]
+            count = 1
+            interval = 0
+            "#,
+            async {},
+        )
+        .await;
+    }
+
     async fn runit(config: &str) -> impl Stream<Item = Event> {
         assert_source_compliance(&SOURCE_TAGS, async {
             let (tx, rx) = SourceSender::new_test();
@@ -505,7 +523,7 @@ mod tests {
                 LogNamespace::Legacy,
                 Default::default(),
             )
-            .build()
+            .build(None)
             .unwrap();
             let gen_ctx = config.format.build_gen_ctx().unwrap();
             demo_logs_source(

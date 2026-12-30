@@ -307,7 +307,7 @@ impl SourceConfig for PubsubConfig {
                 log_namespace,
                 cx.globals.ops_limits,
             )
-            .build()?,
+            .build(cx.envp.as_ref())?,
             acknowledgements: cx.do_acknowledgements(self.acknowledgements),
             shutdown: cx.shutdown,
             out: cx.out,
@@ -747,6 +747,62 @@ mod tests {
     #[test]
     fn generate_config() {
         crate::test_util::test_generate_config::<PubsubConfig>();
+    }
+
+    #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        use futures::stream::{self, BoxStream};
+
+        struct OneMessage;
+
+        #[tonic::async_trait]
+        impl proto::subscriber_server::Subscriber for OneMessage {
+            type StreamingPullStream =
+                BoxStream<'static, Result<proto::StreamingPullResponse, Status>>;
+
+            async fn streaming_pull(
+                &self,
+                _: Request<tonic::Streaming<proto::StreamingPullRequest>>,
+            ) -> Result<tonic::Response<Self::StreamingPullStream>, Status> {
+                let message = proto::ReceivedMessage {
+                    message: Some(proto::PubsubMessage {
+                        data: "foo".into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                let response = proto::StreamingPullResponse {
+                    received_messages: vec![message],
+                    ..Default::default()
+                };
+                Ok(tonic::Response::new(
+                    stream::iter([Ok(response)])
+                        .chain(stream::pending())
+                        .boxed(),
+                ))
+            }
+        }
+
+        let address = crate::test_util::next_addr();
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(proto::subscriber_server::SubscriberServer::new(OneMessage))
+                .serve(address),
+        );
+        crate::test_util::wait_for_tcp(address).await;
+
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<PubsubConfig>(
+            &format!(
+                r#"
+                project = "foo"
+                subscription = "bar"
+                endpoint = "http://{address}"
+                skip_authentication = true
+                "#
+            ),
+            async {},
+        )
+        .await;
     }
 
     #[test]

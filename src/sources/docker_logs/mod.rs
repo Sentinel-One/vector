@@ -256,6 +256,7 @@ impl_generate_config_from_default!(DockerLogsConfig);
 #[typetag::serde(name = "docker_logs")]
 impl SourceConfig for DockerLogsConfig {
     async fn build(&self, cx: SourceContext) -> crate::Result<super::Source> {
+        cx.local_access.require("`docker_logs` source")?;
         let log_namespace = cx.log_namespace(self.log_namespace);
         let source = DockerLogsSource::new(
             self.clone().with_empty_partial_event_marker_field_as_none(),

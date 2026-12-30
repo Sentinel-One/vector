@@ -25,7 +25,10 @@ use tokio::sync::{
 };
 use uuid::Uuid;
 use vrl::{
-    compiler::{state::RuntimeState, Context, TargetValue, TimeZone},
+    compiler::{
+        compile_with_state, state::RuntimeState, CompileConfig, Context, TargetValue, TimeZone,
+        TypeState,
+    },
     diagnostic::Formatter,
     value,
 };
@@ -38,8 +41,8 @@ use super::{compiler::expand_globs, graph::Graph, transform::get_transform_outpu
 use crate::{
     conditions::Condition,
     config::{
-        self, loading, ComponentKey, Config, ConfigBuilder, ConfigPath, SinkOuter, SourceOuter,
-        TestDefinition, TestInput, TestInputValue, TestOutput,
+        self, loading, ComponentKey, Config, ConfigBuilder, ConfigPath, EnvNamePattern,
+        LoadOptions, SinkOuter, SourceOuter, TestDefinition, TestInput, TestInputValue, TestOutput,
     },
     event::{Event, EventMetadata, LogEvent, Value},
     signal,
@@ -90,26 +93,29 @@ impl UnitTest {
 fn init_log_schema_from_paths(
     config_paths: &[ConfigPath],
     deny_if_set: bool,
+    load_options: LoadOptions,
 ) -> Result<(), Vec<String>> {
-    let builder = config::loading::load_builder_from_paths(config_paths)?;
+    let builder = config::loading::load_builder_from_paths(config_paths, load_options)?;
     vector_lib::config::init_log_schema(builder.global.log_schema, deny_if_set);
     Ok(())
 }
 
 pub async fn build_unit_tests_main(
     paths: &[ConfigPath],
+    load_options: LoadOptions,
     signal_handler: &mut signal::SignalHandler,
 ) -> Result<Vec<UnitTest>, Vec<String>> {
-    init_log_schema_from_paths(paths, false)?;
-    let mut secrets_backends_loader = loading::load_secret_backends_from_paths(paths)?;
+    init_log_schema_from_paths(paths, false, load_options.clone())?;
+    let mut secrets_backends_loader =
+        loading::load_secret_backends_from_paths(paths, load_options.clone())?;
     let config_builder = if secrets_backends_loader.has_secrets_to_retrieve() {
         let resolved_secrets = secrets_backends_loader
             .retrieve(&mut signal_handler.subscribe())
             .await
             .map_err(|e| vec![e])?;
-        loading::load_builder_from_paths_with_secrets(paths, resolved_secrets)?
+        loading::load_builder_from_paths_with_secrets(paths, resolved_secrets, load_options)?
     } else {
-        loading::load_builder_from_paths(paths)?
+        loading::load_builder_from_paths(paths, load_options)?
     };
 
     build_unit_tests(config_builder).await
@@ -163,6 +169,8 @@ pub struct UnitTestBuildMetadata {
     template_sources: IndexMap<ComponentKey, UnitTestSourceConfig>,
     // A mapping from transform name to unit test sink name.
     sink_ids: HashMap<OutputId, String>,
+    // The environment variables that VRL in test inputs and output conditions may read.
+    envp: Option<EnvNamePattern>,
 }
 
 impl UnitTestBuildMetadata {
@@ -202,6 +210,7 @@ impl UnitTestBuildMetadata {
                     transform.inner.as_ref(),
                     key.clone(),
                     builder.schema.log_namespace(),
+                    builder.envp.as_ref(),
                 )
             })
             .collect::<HashSet<_>>();
@@ -226,6 +235,7 @@ impl UnitTestBuildMetadata {
             source_ids,
             template_sources,
             sink_ids,
+            envp: builder.envp,
         })
     }
 
@@ -234,7 +244,8 @@ impl UnitTestBuildMetadata {
         &self,
         inputs: &[TestInput],
     ) -> Result<IndexMap<ComponentKey, SourceOuter>, Vec<String>> {
-        let inputs = build_and_validate_inputs(inputs, &self.available_insert_targets)?;
+        let inputs =
+            build_and_validate_inputs(inputs, &self.available_insert_targets, self.envp.as_ref())?;
         let mut template_sources = self.template_sources.clone();
         Ok(inputs
             .into_iter()
@@ -281,7 +292,7 @@ impl UnitTestBuildMetadata {
                     .to_string(),
             ]);
         }
-        let outputs = build_outputs(outputs)?;
+        let outputs = build_outputs(outputs, self.envp.as_ref())?;
 
         let mut template_sinks = IndexMap::new();
         let mut test_result_rxs = Vec::new();
@@ -386,6 +397,7 @@ async fn build_unit_test(
         &transform_only_config.transforms,
         &transform_only_config.sinks,
         transform_only_config.schema,
+        transform_only_config.envp.as_ref(),
     );
     let test = test.resolve_outputs(&transform_only_graph)?;
 
@@ -402,6 +414,7 @@ async fn build_unit_test(
         &config_builder.transforms,
         &config_builder.sinks,
         config_builder.schema,
+        config_builder.envp.as_ref(),
     );
 
     let mut valid_components = get_relevant_test_components(
@@ -433,6 +446,7 @@ async fn build_unit_test(
         &config_builder.transforms,
         &config_builder.sinks,
         config_builder.schema,
+        config_builder.envp.as_ref(),
     );
     let valid_inputs = graph.input_map()?;
     for (_, transform) in config_builder.transforms.iter_mut() {
@@ -475,6 +489,7 @@ fn get_loose_end_outputs_sink(config: &ConfigBuilder) -> Option<SinkOuter<String
             transform.inner.as_ref(),
             key.clone(),
             config.schema.log_namespace(),
+            config.envp.as_ref(),
         )
         .map(|output| output.to_string())
         .collect::<Vec<_>>()
@@ -511,6 +526,7 @@ fn get_loose_end_outputs_sink(config: &ConfigBuilder) -> Option<SinkOuter<String
 fn build_and_validate_inputs(
     test_inputs: &[TestInput],
     available_insert_targets: &HashSet<ComponentKey>,
+    envp: Option<&EnvNamePattern>,
 ) -> Result<HashMap<ComponentKey, Vec<Event>>, Vec<String>> {
     let mut inputs = HashMap::new();
     let mut errors = Vec::new();
@@ -521,7 +537,7 @@ fn build_and_validate_inputs(
 
     for (index, input) in test_inputs.iter().enumerate() {
         if available_insert_targets.contains(&input.insert_at) {
-            match build_input_event(input) {
+            match build_input_event(input, envp) {
                 Ok(input_event) => {
                     inputs
                         .entry(input.insert_at.clone())
@@ -549,6 +565,7 @@ fn build_and_validate_inputs(
 
 fn build_outputs(
     test_outputs: &[TestOutput],
+    envp: Option<&EnvNamePattern>,
 ) -> Result<IndexMap<Vec<OutputId>, Vec<Vec<Condition>>>, Vec<String>> {
     let mut outputs: IndexMap<Vec<OutputId>, Vec<Vec<Condition>>> = IndexMap::new();
     let mut errors = Vec::new();
@@ -562,7 +579,7 @@ fn build_outputs(
             .iter()
             .enumerate()
         {
-            match condition.build(&Default::default()) {
+            match condition.build(&Default::default(), envp) {
                 Ok(condition) => conditions.push(condition),
                 Err(error) => errors.push(format!(
                     "failed to create test condition '{}': {}",
@@ -584,7 +601,7 @@ fn build_outputs(
     }
 }
 
-fn build_input_event(input: &TestInput) -> Result<Event, String> {
+fn build_input_event(input: &TestInput, envp: Option<&EnvNamePattern>) -> Result<Event, String> {
     match input.type_str.as_ref() {
         "raw" => match input.value.as_ref() {
             Some(v) => Ok(Event::Log(LogEvent::from_str_legacy(v.clone()))),
@@ -593,7 +610,11 @@ fn build_input_event(input: &TestInput) -> Result<Event, String> {
         "vrl" => {
             if let Some(source) = &input.source {
                 let fns = vrl::stdlib::all();
-                let result = vrl::compiler::compile(source, &fns)
+                let mut config = CompileConfig::default();
+                if let Some(envp) = envp {
+                    config.set_custom(envp.clone());
+                }
+                let result = compile_with_state(source, &fns, &TypeState::default(), config)
                     .map_err(|e| Formatter::new(source, e.clone()).to_string())?;
 
                 let mut target = TargetValue {

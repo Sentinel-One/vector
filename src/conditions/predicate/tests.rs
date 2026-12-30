@@ -9,7 +9,7 @@ use crate::event::{Event, Metric, MetricKind, MetricValue};
 fn predicate(yaml: &str) -> Condition {
     let when = serde_yaml::from_str(yaml).expect("predicate yaml");
     PredicateConfig { when }
-        .build(&Default::default())
+        .build(&Default::default(), None)
         .expect("predicate builds")
 }
 
@@ -18,7 +18,7 @@ fn vrl(source: &str) -> Condition {
         source: source.to_owned(),
         runtime: Default::default(),
     }
-    .build(&Default::default())
+    .build(&Default::default(), None)
     .unwrap_or_else(|error| panic!("VRL `{source}` failed to build: {error}"))
 }
 
@@ -85,7 +85,7 @@ fn predicate_condition_rejects_unknown_fields() {
 fn predicate_condition_build_reports_invalid_regex() {
     let when = serde_yaml::from_str("matches: { path: .a, regex: '[' }").unwrap();
     let error = PredicateConfig { when }
-        .build(&Default::default())
+        .build(&Default::default(), None)
         .unwrap_err()
         .to_string();
     assert!(error.starts_with("invalid regex \"[\""), "{error}");

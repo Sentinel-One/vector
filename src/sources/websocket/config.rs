@@ -169,9 +169,13 @@ impl SourceConfig for WebSocketConfig {
         )?;
 
         let log_namespace = cx.log_namespace(self.log_namespace);
-        let decoder =
-            DecodingConfig::new(self.framing.clone(), self.decoding.clone(), log_namespace, cx.globals.ops_limits)
-                .build()?;
+        let decoder = DecodingConfig::new(
+            self.framing.clone(),
+            self.decoding.clone(),
+            log_namespace,
+            cx.globals.ops_limits,
+        )
+        .build(cx.envp.as_ref())?;
 
         let params = WebSocketSourceParams {
             connector,
@@ -214,6 +218,28 @@ mod test {
     #[test]
     fn generate_config() {
         crate::test_util::test_generate_config::<WebSocketConfig>();
+    }
+
+    #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        use futures::SinkExt as _;
+        use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = accept_async(stream).await.unwrap();
+            socket.send(Message::Text("foo".to_string())).await.unwrap();
+            std::future::pending::<()>().await
+        });
+
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<WebSocketConfig>(
+            &format!("uri = 'ws://{address}'"),
+            async {},
+        )
+        .await;
     }
 
     #[test]

@@ -248,6 +248,7 @@ impl TransformConfig for Ec2Metadata {
     fn outputs(
         &self,
         _: vector_lib::enrichment::TableRegistry,
+        _: Option<&vector_lib::config::EnvNamePattern>,
         input_definitions: &[(OutputId, schema::Definition)],
         _: LogNamespace,
     ) -> Vec<TransformOutput> {
@@ -731,6 +732,7 @@ mod test {
 
         let mut outputs = transform_config.outputs(
             TableRegistry::default(),
+            None,
             &[(OutputId::dummy(), input_definition)],
             LogNamespace::Vector,
         );

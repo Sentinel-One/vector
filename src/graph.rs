@@ -47,6 +47,25 @@ pub struct Opts {
         value_delimiter(',')
     )]
     pub config_dirs: Vec<PathBuf>,
+
+    /// Environment variables that config may read, as `--enable-env` sets for a running Vector.
+    #[arg(long, value_name = "REGEX", require_equals = true)]
+    pub enable_env: Option<config::EnvNamePattern>,
+
+    /// Config files that may use `$VAR` and `${VAR}`, as `--enable-interpolation` sets for a
+    /// running Vector. In any other config, a reference fails to load.
+    #[arg(
+        long,
+        value_name = "all|URL",
+        require_equals = true,
+        requires = "enable_env"
+    )]
+    pub enable_interpolation: Vec<config::ConfigOriginPattern>,
+
+    /// Allow secrets in config, as `--enable-secrets` does for a running Vector. Without it,
+    /// config that uses secrets fails to load.
+    #[arg(long)]
+    pub enable_secrets: bool,
 }
 
 impl Opts {
@@ -85,7 +104,14 @@ pub(crate) fn cmd(opts: &Opts) -> exitcode::ExitCode {
         None => return exitcode::CONFIG,
     };
 
-    let config = match config::load_from_paths(&paths) {
+    let config = match config::load_from_paths(
+        &paths,
+        config::LoadOptions::from_flags(
+            opts.enable_env.clone(),
+            opts.enable_interpolation.clone(),
+            opts.enable_secrets,
+        ),
+    ) {
         Ok(config) => config,
         Err(errs) => {
             #[allow(clippy::print_stderr)]

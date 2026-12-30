@@ -193,6 +193,7 @@ impl SourceConfig for DnstapConfig {
             }
             #[cfg(unix)]
             Mode::Unix(config) => {
+                cx.local_access.require("`dnstap` source in `unix` mode")?;
                 let frame_handler =
                     unix::DnstapFrameHandler::new(config.clone(), common_frame_handler);
                 build_framestream_unix_source(frame_handler, cx.shutdown, cx.out)

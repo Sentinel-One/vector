@@ -24,6 +24,7 @@ impl TransformConfig for ssa::SsaConfig {
     fn outputs(
         &self,
         _: enrichment::TableRegistry,
+        _: Option<&vector_lib::config::EnvNamePattern>,
         _: &[(OutputId, schema::Definition)],
         _: LogNamespace,
     ) -> Vec<TransformOutput> {

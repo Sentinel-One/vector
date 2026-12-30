@@ -430,6 +430,7 @@ impl ComponentContainer for Config {
         self.transform(key).map(|source| {
             source.inner.outputs(
                 enrichment_tables,
+                self.envp.as_ref(),
                 input_definitions,
                 self.schema.log_namespace(),
             )

@@ -13,7 +13,7 @@ use vrl::value::{KeyString, Value};
 
 use crate::{
     actions::{Decoder, DecodingConfig, Stream},
-    decoding::{DeserializerConfig, Error, FramingConfig},
+    decoding::{format::Deserializer as _, DeserializerConfig, Error, FramingConfig},
     StreamDecodingError,
 };
 
@@ -36,7 +36,7 @@ fn build(yaml: &str) -> vector_common::Result<Decoder> {
         LogNamespace::Legacy,
         OperationalLimits::default(),
     )
-    .build::<Stream>()
+    .build::<Stream>(None)
     .map(|factory| factory.build())
 }
 
@@ -1590,4 +1590,38 @@ fn json_paths_escaped_dot_key_routes_a_flat_dotted_key_into_a_flush_record() {
         values(&steps),
         vec![json!({"id": "a"}), json!({"_page": {"next": "u"}})]
     );
+}
+
+#[test]
+fn inner_vrl_deserializer_reads_only_env_vars_the_pattern_allows() {
+    let path = std::env::var("PATH").expect("PATH must be set for this test");
+    let decoding = codec(indoc! {r#"
+        framing: { method: newline_delimited }
+        decoding:
+          codec: assembled
+          deserializer:
+            codec: vrl
+            vrl: { source: '. = { "env": get_env_var("PATH") ?? "default" }' }
+          assembler: { process: [] }
+    "#})
+    .expect("codec yaml")
+    .decoding;
+    for (envp, expected) in [
+        (None, "default"),
+        (Some("FOO_.+"), "default"),
+        (Some("PATH"), path.as_str()),
+    ] {
+        let envp = envp.map(|names| names.parse().unwrap());
+        let events = decoding
+            .build(OperationalLimits::default(), envp.as_ref())
+            .unwrap()
+            .build()
+            .parse("foo".into(), LogNamespace::Vector)
+            .unwrap();
+        assert_eq!(
+            events[0].as_log().get("env"),
+            Some(&Value::from(expected)),
+            "{envp:?}"
+        );
+    }
 }

@@ -266,6 +266,7 @@ impl ConditionalConfig for EqConjConfig {
     fn build(
         &self,
         _enrichment_tables: &vector_lib::enrichment::TableRegistry,
+        _envp: Option<&vector_lib::config::EnvNamePattern>,
     ) -> crate::Result<Condition> {
         if self.conjunct.is_empty() {
             return Err("equality condition requires at least one clause".into());
@@ -429,7 +430,10 @@ mod tests {
             .into_iter()
             .map(|(p, v)| EqConfig { property: p.into(), value: v })
             .collect();
-        match (EqConjConfig { conjunct }).build(&Default::default()).unwrap() {
+        match (EqConjConfig { conjunct })
+            .build(&Default::default(), None)
+            .unwrap()
+        {
             Condition::Equality(eq) => eq,
             _ => panic!("expected Condition::Equality"),
         }
@@ -533,7 +537,9 @@ mod tests {
     #[test]
     fn build_rejects_empty_conjunct() {
         let cfg = EqConjConfig { conjunct: vec![] };
-        let err = cfg.build(&Default::default()).expect_err("empty conjunct must fail to build");
+        let err = cfg
+            .build(&Default::default(), None)
+            .expect_err("empty conjunct must fail to build");
         assert!(err.to_string().contains("at least one clause"));
     }
 
@@ -730,7 +736,7 @@ mod tests {
                 EqConfig { property: ".y".into(), value: Constant::Null },
             ],
         };
-        match cfg.build(&Default::default()).unwrap() {
+        match cfg.build(&Default::default(), None).unwrap() {
             Condition::Equality(eq) => {
                 assert!(eq.check(log_event!["x" => 1, "y" => Value::Null]).0);
                 assert!(!eq.check(log_event!["x" => 2]).0);

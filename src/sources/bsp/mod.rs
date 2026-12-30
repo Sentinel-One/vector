@@ -17,6 +17,12 @@ use crate::config::{Resource, SourceConfig, SourceContext};
 #[typetag::serde(name = "bsp")]
 impl SourceConfig for BspConfig {
     async fn build(&self, cx: SourceContext) -> Result<Source> {
+        match &self.input {
+            InputConfig::UnixStream(_) | InputConfig::UnixDatagram(_) => {
+                cx.local_access.require("`bsp` source with a Unix socket input")?
+            }
+            InputConfig::Tcp(_) | InputConfig::Udp(_) => (),
+        }
         self.build_source(cx.key.id().to_owned(), cx.shutdown)
     }
 
@@ -47,7 +53,7 @@ mod scenario_tests {
     // with `-F observo-test`, so `-F observo` alone fails to build the tests rather than skipping
     // them.
     use ::bsp::test_scenarios as s;
-    use vector_lib::source::Source;
+    use vector_lib::{config::LocalAccess, source::Source};
 
     use super::BspConfig;
     use crate::{
@@ -57,6 +63,10 @@ mod scenario_tests {
 
     /// Starts BSP the way a config file does: through the `bsp` type tag, then `build`.
     async fn start(config: BspConfig) -> Source {
+        build(config, LocalAccess::Enabled).await.unwrap()
+    }
+
+    async fn build(config: BspConfig, local_access: LocalAccess) -> crate::Result<Source> {
         let mut table = toml::Value::try_from(&config).unwrap();
         table
             .as_table_mut()
@@ -64,10 +74,9 @@ mod scenario_tests {
             .insert("type".to_owned(), "bsp".into());
         let source: Box<dyn SourceConfig> = table.try_into().unwrap();
         let (tx, _rx) = SourceSender::new_test();
-        source
-            .build(SourceContext::new_test(tx, None))
-            .await
-            .unwrap()
+        let mut cx = SourceContext::new_test(tx, None);
+        cx.local_access = local_access;
+        source.build(cx).await
     }
 
     #[tokio::test]
@@ -78,6 +87,16 @@ mod scenario_tests {
     #[tokio::test]
     async fn update_udp_forwards_datagrams_relays_replies_and_captures_indexes() {
         s::update_udp_forwards_datagrams_relays_replies_and_captures_indexes(start).await;
+    }
+
+    #[tokio::test]
+    async fn test_local_access_enabled() {
+        s::test_local_access_enabled(build).await;
+    }
+
+    #[tokio::test]
+    async fn test_local_access_disabled() {
+        s::test_local_access_disabled(build).await;
     }
 }
 

@@ -509,10 +509,12 @@ impl From<StrataDeserializerConfig> for DeserializerConfig {
 impl DeserializerConfig {
     /// Build the `DeserializerFactory` from this configuration, doing all fallible and expensive
     /// preparation (compiling VRL, loading descriptors, parsing schemas) once. `limits` bound
-    /// deserializers that buffer state across frames.
+    /// deserializers that buffer state across frames. `envp` are the environment variables
+    /// VRL may read.
     pub fn build(
         &self,
         limits: OperationalLimits,
+        envp: Option<&vector_core::config::EnvNamePattern>,
     ) -> vector_common::Result<DeserializerFactory> {
         Ok(match self {
             DeserializerConfig::Avro { avro } => DeserializerFactory::Avro(
@@ -534,10 +536,10 @@ impl DeserializerConfig {
             DeserializerConfig::Gelf(config) => DeserializerFactory::Gelf(config.clone()),
             DeserializerConfig::Influxdb(config) => DeserializerFactory::Influxdb(config.clone()),
             DeserializerConfig::JsonPaths(config) => DeserializerFactory::JsonPaths(config.build()),
-            DeserializerConfig::Vrl(config) => DeserializerFactory::Vrl(config.build()?),
+            DeserializerConfig::Vrl(config) => DeserializerFactory::Vrl(config.build(envp)?),
             DeserializerConfig::Strata(config) => DeserializerFactory::Strata(config.clone()),
             DeserializerConfig::Assembled(config) => {
-                DeserializerFactory::Assembled(config.build(limits)?)
+                DeserializerFactory::Assembled(config.build(limits, envp)?)
             }
         })
     }

@@ -114,14 +114,14 @@ impl ResourceCodec {
         log_namespace: LogNamespace,
     ) -> vector_lib::Result<DecoderFactory<Stream>> {
         match self {
-            Self::Decoding(config) => config.build(),
+            Self::Decoding(config) => config.build(None),
             Self::Encoding(config) => DecodingConfig::new(
                 encoder_framing_to_decoding_framing(config.config().default_stream_framing()),
                 serializer_config_to_deserializer_config(config.config()),
                 log_namespace,
                 OperationalLimits::default(),
             )
-            .build(),
+            .build(None),
             Self::EncodingWithFraming(config) => {
                 let (maybe_framing, serializer) = config.config();
                 DecodingConfig::new(
@@ -132,7 +132,7 @@ impl ResourceCodec {
                     log_namespace,
                     OperationalLimits::default(),
                 )
-                .build()
+                .build(None)
             }
         }
     }

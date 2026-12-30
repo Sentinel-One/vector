@@ -183,9 +183,13 @@ impl SourceConfig for LogplexConfig {
     async fn build(&self, cx: SourceContext) -> crate::Result<super::Source> {
         let log_namespace = cx.log_namespace(self.log_namespace);
 
-        let decoder =
-            DecodingConfig::new(self.framing.clone(), self.decoding.clone(), log_namespace, cx.globals.ops_limits)
-                .build()?;
+        let decoder = DecodingConfig::new(
+            self.framing.clone(),
+            self.decoding.clone(),
+            log_namespace,
+            cx.globals.ops_limits,
+        )
+        .build(cx.envp.as_ref())?;
 
         let source = LogplexSource {
             query_parameters: build_param_matcher(&remove_duplicates(
@@ -453,7 +457,7 @@ mod tests {
             vector_lib::config::LogNamespace::Legacy,
             Default::default(),
         )
-        .build::<crate::codecs::Stream>()
+        .build::<crate::codecs::Stream>(None)
         .unwrap()
         .build()
     }
@@ -471,6 +475,19 @@ mod tests {
     #[test]
     fn generate_config() {
         crate::test_util::test_generate_config::<LogplexConfig>();
+    }
+
+    #[tokio::test]
+    async fn decoder_reads_env_var_the_context_allows() {
+        let address = next_addr();
+        crate::test_util::env_probe::assert_decoder_reads_env_var::<LogplexConfig>(
+            &format!("address = '{address}'"),
+            async {
+                wait_for_tcp(address).await;
+                send(address, SAMPLE_BODY, None, "").await;
+            },
+        )
+        .await;
     }
 
     async fn source(
@@ -724,7 +741,7 @@ mod tests {
                 LogNamespace::Legacy,
                 Default::default(),
             )
-            .build()
+            .build(None)
             .unwrap(),
             log_namespace: LogNamespace::Legacy,
         };

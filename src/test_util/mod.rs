@@ -16,6 +16,9 @@ pub async fn start_topology(
         .unwrap()
 }
 
+#[cfg(all(test, any(feature = "sources-aws_s3", feature = "sources-aws_sqs")))]
+pub mod aws_probe;
+
 #[cfg(test)]
 pub mod bleed_probe;
 
@@ -24,6 +27,9 @@ pub mod components;
 
 #[cfg(test)]
 pub mod config_schema;
+
+#[cfg(test)]
+pub mod env_probe;
 
 #[cfg(test)]
 pub mod http;

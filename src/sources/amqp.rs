@@ -24,6 +24,7 @@ use std::{io::Cursor, pin::Pin};
 use tokio_util::codec::FramedRead;
 use vector_common::limits::OperationalLimits;
 use vector_lib::codecs::decoding::{DeserializerConfig, FramingConfig};
+use vector_lib::config::EnvNamePattern;
 use vector_lib::configurable::configurable_component;
 use vector_lib::lookup::{lookup_v2::OptionalValuePath, metadata_path, owned_value_path, path};
 use vector_lib::{
@@ -130,9 +131,15 @@ impl AmqpSourceConfig {
         &self,
         log_namespace: LogNamespace,
         ops_limits: OperationalLimits,
+        envp: Option<&EnvNamePattern>,
     ) -> vector_lib::Result<DecoderFactory<StreamScope>> {
-        DecodingConfig::new(self.framing.clone(), self.decoding.clone(), log_namespace, ops_limits)
-            .build()
+        DecodingConfig::new(
+            self.framing.clone(),
+            self.decoding.clone(),
+            log_namespace,
+            ops_limits,
+        )
+        .build(envp)
     }
 }
 
@@ -149,6 +156,7 @@ impl SourceConfig for AmqpSourceConfig {
             cx.out,
             log_namespace,
             cx.globals.ops_limits,
+            cx.envp.as_ref(),
             acknowledgements,
         )
         .await
@@ -222,10 +230,11 @@ pub(crate) async fn amqp_source(
     out: SourceSender,
     log_namespace: LogNamespace,
     ops_limits: OperationalLimits,
+    envp: Option<&EnvNamePattern>,
     acknowledgements: bool,
 ) -> crate::Result<super::Source> {
     let config = config.clone();
-    let decoder = config.decoder(log_namespace, ops_limits)?;
+    let decoder = config.decoder(log_namespace, ops_limits, envp)?;
     let (_conn, channel) = config
         .connection
         .connect()
@@ -539,6 +548,7 @@ pub mod test {
             SourceSender::new_test().0,
             LogNamespace::Legacy,
             OperationalLimits::default(),
+            None,
             false,
         )
         .await;
@@ -684,6 +694,7 @@ mod integration_test {
             SourceSender::new_test().0,
             LogNamespace::Legacy,
             OperationalLimits::default(),
+            None,
             false,
         )
         .await
@@ -701,6 +712,7 @@ mod integration_test {
             SourceSender::new_test().0,
             LogNamespace::Legacy,
             OperationalLimits::default(),
+            None,
             false,
         )
         .await
