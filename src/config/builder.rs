@@ -101,7 +101,7 @@ pub struct ConfigBuilder {
     #[doc(hidden)]
     pub secrets: SecretsAccess,
 
-    /// Not a config key: it comes from `--enable-interpolation`, so a pipeline file cannot grant
+    /// Not a config key: it comes from `--enable-env`, so a pipeline file cannot grant
     /// itself access to the process environment through VRL.
     #[serde(skip)]
     #[doc(hidden)]

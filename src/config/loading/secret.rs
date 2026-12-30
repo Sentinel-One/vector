@@ -14,7 +14,7 @@ use vector_lib::config::ComponentKey;
 use crate::{
     config::{
         loading::{deserialize_table, prepare_input, process::Process, ComponentHint, Loader},
-        LoadOptions, SecretBackend,
+        ConfigOrigin, LoadOptions, SecretBackend,
     },
     secrets::SecretBackends,
     signal,
@@ -185,8 +185,8 @@ impl Process for SecretBackendLoader {
         Ok(config_string)
     }
 
-    fn interpolate_env(&self, table: Table) -> Result<Table, Vec<String>> {
-        self.load_options.apply(table)
+    fn interpolate_env(&self, table: Table, origin: &ConfigOrigin) -> Result<Table, Vec<String>> {
+        self.load_options.apply(table, Some(origin))
     }
 
     fn merge(&mut self, table: Table, _: Option<ComponentHint>) -> Result<(), Vec<String>> {

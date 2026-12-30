@@ -85,7 +85,11 @@ impl ApplicationConfig {
             graceful_shutdown_duration,
             opts.allow_component_limit_overrides,
             LocalAccess::from_flag(opts.enable_local),
-            LoadOptions::from_flags(opts.enable_interpolation.clone(), opts.enable_secrets),
+            LoadOptions::from_flags(
+                opts.enable_env.clone(),
+                opts.enable_interpolation.clone(),
+                opts.enable_secrets,
+            ),
             signal_handler,
         )
         .await?;
@@ -291,6 +295,7 @@ impl Application {
             allow_component_limit_overrides: root_opts.allow_component_limit_overrides,
             local_access: LocalAccess::from_flag(root_opts.enable_local),
             load_options: LoadOptions::from_flags(
+                root_opts.enable_env.clone(),
                 root_opts.enable_interpolation.clone(),
                 root_opts.enable_secrets,
             ),
@@ -382,7 +387,7 @@ async fn handle_signal(
             let topology_controller = topology_controller.lock().await;
             config_builder.local_access = local_access;
             config_builder.secrets = load_options.secrets;
-            config_builder.envp = load_options.interpolation.envp().cloned();
+            config_builder.envp = load_options.envp.clone();
             reload_config_from_result(topology_controller, config_builder.build()).await
         }
         Ok(SignalTo::ReloadFromDisk) => {

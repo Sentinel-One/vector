@@ -19,7 +19,7 @@ pub trait ProviderConfig: NamedComponent + core::fmt::Debug + Send + Sync {
     /// If an error occurs while building a configuration, an error variant explaining the
     /// issue is returned.
     ///
-    /// `interpolation` applies to every configuration the provider fetches, including later ones
+    /// `load_options` applies to every configuration the provider fetches, including later ones
     /// it sends for reload.
     async fn build(
         &mut self,

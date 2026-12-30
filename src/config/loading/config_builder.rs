@@ -6,8 +6,8 @@ use toml::value::Table;
 use super::{deserialize_table, loader, prepare_input, secret};
 use super::{ComponentHint, Process};
 use crate::config::{
-    ComponentKey, ConfigBuilder, EnrichmentTableOuter, LoadOptions, SinkOuter, SourceOuter,
-    TestDefinition, TransformOuter,
+    ComponentKey, ConfigBuilder, ConfigOrigin, EnrichmentTableOuter, LoadOptions, SinkOuter,
+    SourceOuter, TestDefinition, TransformOuter,
 };
 
 pub struct ConfigBuilderLoader {
@@ -21,7 +21,7 @@ impl ConfigBuilderLoader {
         Self {
             builder: ConfigBuilder {
                 secrets: load_options.secrets,
-                envp: load_options.interpolation.envp().cloned(),
+                envp: load_options.envp.clone(),
                 ..ConfigBuilder::default()
             },
             secrets: None,
@@ -39,7 +39,7 @@ impl ConfigBuilderLoader {
         Self {
             builder: ConfigBuilder {
                 secrets: load_options.secrets,
-                envp: load_options.interpolation.envp().cloned(),
+                envp: load_options.envp.clone(),
                 ..ConfigBuilder::default()
             },
             secrets: Some(secrets),
@@ -60,8 +60,8 @@ impl Process for ConfigBuilderLoader {
         Ok(prepared_input)
     }
 
-    fn interpolate_env(&self, table: Table) -> Result<Table, Vec<String>> {
-        self.load_options.apply(table)
+    fn interpolate_env(&self, table: Table, origin: &ConfigOrigin) -> Result<Table, Vec<String>> {
+        self.load_options.apply(table, Some(origin))
     }
 
     /// Merge a TOML `Table` with a `ConfigBuilder`. Component types extend specific keys.

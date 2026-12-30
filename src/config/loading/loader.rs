@@ -4,7 +4,7 @@ use serde_toml_merge::merge_into_table;
 use toml::value::{Table, Value};
 
 use super::{component_name, open_file, read_dir, Format};
-use crate::config::format;
+use crate::config::{format, ConfigOrigin};
 
 /// Provides a hint to the loading system of the type of components that should be found
 /// when traversing an explicitly named directory.
@@ -58,7 +58,11 @@ pub(super) mod process {
 
         /// Applies environment variable interpolation to a parsed file. Required, so that each
         /// loader decides explicitly whether its output is interpolated.
-        fn interpolate_env(&self, table: Table) -> Result<Table, Vec<String>>;
+        fn interpolate_env(
+            &self,
+            table: Table,
+            origin: &ConfigOrigin,
+        ) -> Result<Table, Vec<String>>;
 
         /// Calls into the `prepare` method, deserializes a `Read` to a `Table` and interpolates
         /// environment variables into it.
@@ -66,10 +70,11 @@ pub(super) mod process {
             &mut self,
             input: R,
             format: Format,
+            origin: &ConfigOrigin,
         ) -> Result<Table, Vec<String>> {
             let value = self.prepare(input)?;
 
-            self.interpolate_env(format::deserialize(&value, format)?)
+            self.interpolate_env(format::deserialize(&value, format)?, origin)
         }
 
         /// Helper method used by other methods to recursively handle file/dir loading, merging
@@ -171,7 +176,9 @@ pub(super) mod process {
             format: Format,
         ) -> Result<Option<(String, Table)>, Vec<String>> {
             if let (Ok(name), Some(file)) = (component_name(path), open_file(path)) {
-                self.load(file, format).map(|value| Some((name, value)))
+                let origin = ConfigOrigin::from_file(path).map_err(|error| vec![error])?;
+                self.load(file, format, &origin)
+                    .map(|value| Some((name, value)))
             } else {
                 Ok(None)
             }

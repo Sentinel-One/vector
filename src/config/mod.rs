@@ -27,6 +27,7 @@ mod enrichment_table;
 pub mod format;
 mod graph;
 mod loading;
+mod origin;
 pub mod provider;
 pub mod schema;
 mod secret;
@@ -48,6 +49,7 @@ pub use loading::{
     load_from_str, load_source_from_paths, merge_path_lists, process_paths, LoadOptions,
     SecretsAccess, COLLECTOR, CONFIG_PATHS,
 };
+pub use origin::{ConfigOrigin, ConfigOriginPattern};
 pub use provider::ProviderConfig;
 pub use secret::SecretBackend;
 pub use sink::{BoxedSink, SinkConfig, SinkContext, SinkHealthcheckOptions, SinkOuter};
@@ -117,7 +119,7 @@ pub struct Config {
     /// Settable only by whoever starts the process (`--enable-secrets`), never from config.
     #[serde(skip)]
     pub secrets: SecretsAccess,
-    /// Settable only by whoever starts the process (`--enable-interpolation`), never from config.
+    /// Settable only by whoever starts the process (`--enable-env`), never from config.
     #[serde(skip)]
     pub envp: Option<EnvNamePattern>,
 }

@@ -262,14 +262,31 @@ pub struct RootOpts {
     #[arg(long)]
     pub enable_local: bool,
 
-    /// Interpolate environment variables (`$VAR`, `${VAR}`) whose whole name matches this regex
-    /// into config, e.g. `--enable-interpolation='FOO_.+|BAR'`, or `'.+'` for all.
+    /// Let config read environment variables whose whole name matches this regex, e.g.
+    /// `--enable-env='FOO_.+|BAR'`, or `'.+'` for all.
     ///
-    /// Config that references any other environment variable fails to load. `$$` still
-    /// stands for a literal `$`. It is a start option, with no environment variable, so that
-    /// pipeline config cannot grant itself access to the process environment.
+    /// It applies to `get_env_var` in any VRL program, and to `$VAR` and `${VAR}` in the config
+    /// that `--enable-interpolation` names. It is a start option, with no environment variable, so
+    /// that pipeline config cannot grant itself access to the process environment.
     #[arg(long, value_name = "REGEX", require_equals = true)]
-    pub enable_interpolation: Option<config::EnvNamePattern>,
+    pub enable_env: Option<config::EnvNamePattern>,
+
+    /// Interpolate environment variables (`$VAR`, `${VAR}`) into config from this file or provider
+    /// URL, or into `all` config. Repeat it to name several.
+    ///
+    /// Examples: `file:///etc/foo/bar.yaml`, `'file:///etc/foo/*.yaml'`, `'file:///etc/foo/**'`,
+    /// `http://foo:8000/bar`. In the path, `*` matches within one directory and `**` across them;
+    /// the rest of the URL must match exactly.
+    ///
+    /// A reference in any other config, or to a variable that `--enable-env` does not match, fails
+    /// to load. `$$` always stands for a literal `$`.
+    #[arg(
+        long,
+        value_name = "all|URL",
+        require_equals = true,
+        requires = "enable_env"
+    )]
+    pub enable_interpolation: Vec<config::ConfigOriginPattern>,
 
     /// Allow secrets in config: `secret` backends and `SECRET[backend.key]` placeholders.
     ///
@@ -464,22 +481,89 @@ mod tests {
         );
     }
 
+    fn parse_error(args: &[&str]) -> String {
+        Opts::try_parse_from(args)
+            .expect_err("args should not parse")
+            .to_string()
+    }
+
     #[test]
-    fn enable_interpolation_takes_a_name_pattern_only_after_an_equals_sign() {
-        let pattern = parse(&["vector", "--enable-interpolation=FOO_.+|BAR"])
+    fn enable_env_takes_a_name_pattern_only_after_an_equals_sign() {
+        let pattern = parse(&["vector", "--enable-env=FOO_.+|BAR"])
             .root
-            .enable_interpolation;
+            .enable_env;
         assert_eq!(
             pattern.as_ref().map(|names| names.as_str()),
             Some("FOO_.+|BAR")
         );
-        for args in [
-            &["vector", "--enable-interpolation"][..],
-            &["vector", "--enable-interpolation", "validate"],
-            &["vector", "--enable-interpolation="],
-            &["vector", "--enable-interpolation=FOO_("],
+        for (args, reason) in [
+            (&["vector", "--enable-env"][..], "equal sign is needed"),
+            (
+                &["vector", "--enable-env", "validate"],
+                "equal sign is needed",
+            ),
+            (&["vector", "--enable-env="], "pattern is empty"),
+            (&["vector", "--enable-env=FOO_("], "unclosed group"),
         ] {
-            assert!(Opts::try_parse_from(args).is_err(), "{args:?}");
+            let error = parse_error(args);
+            assert!(error.contains(reason), "{args:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn enable_interpolation_takes_all_or_urls_only_after_an_equals_sign() {
+        let patterns = parse(&[
+            "vector",
+            "--enable-env=FOO",
+            "--enable-interpolation=file:///foo/*.yaml",
+            "--enable-interpolation=http://foo:8000/bar",
+            "--enable-interpolation=all",
+        ])
+        .root
+        .enable_interpolation;
+        assert_eq!(
+            patterns
+                .iter()
+                .map(|pattern| pattern.to_string())
+                .collect::<Vec<_>>(),
+            vec!["file:///foo/*.yaml", "http://foo:8000/bar", "all"]
+        );
+        for (option, reason) in [
+            ("--enable-interpolation", "equal sign is needed"),
+            ("--enable-interpolation=", "neither `all` nor a URL"),
+            ("--enable-interpolation=.+", "neither `all` nor a URL"),
+            (
+                "--enable-interpolation=file://foo/bar.yaml",
+                "file:///foo/bar.yaml",
+            ),
+        ] {
+            let error = parse_error(&["vector", "--enable-env=FOO", option]);
+            assert!(error.contains(reason), "{option}: {error}");
+        }
+    }
+
+    #[test]
+    fn every_command_that_loads_config_takes_enable_interpolation_only_with_enable_env() {
+        for command in [
+            None,
+            Some("validate"),
+            Some("test"),
+            Some("config"),
+            Some("graph"),
+        ] {
+            let args = |options: &[&'static str]| {
+                std::iter::once("vector")
+                    .chain(command)
+                    .chain(options.iter().copied())
+                    .collect::<Vec<_>>()
+            };
+            parse(&args(&["--enable-env=FOO", "--enable-interpolation=all"]));
+            parse(&args(&["--enable-env=FOO"]));
+            let error = parse_error(&args(&["--enable-interpolation=all"]));
+            assert!(
+                error.contains("--enable-env=<REGEX>"),
+                "{command:?}: {error}"
+            );
         }
     }
 

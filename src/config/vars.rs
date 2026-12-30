@@ -21,11 +21,11 @@ pub static ENVIRONMENT_VARIABLE_INTERPOLATION_REGEX: LazyLock<Regex> = LazyLock:
     .unwrap()
 });
 
-/// Which environment variables config may reference (`$VAR`, `${VAR}`).
+/// Which environment variables one config file or URL may reference (`$VAR`, `${VAR}`).
 ///
-/// Set only by the `--enable-interpolation` start option, never from config: in a hosted
-/// deployment the pipeline config is not trusted, and interpolation would let it read the
-/// process environment into component settings it controls.
+/// Set only by the `--enable-env` and `--enable-interpolation` start options, never from config:
+/// in a hosted deployment the pipeline config is not trusted, and interpolation would let it read
+/// the process environment into component settings it controls.
 ///
 /// Interpolation runs on the parsed config, and only inside string values. A field name that
 /// contains a reference is refused, so neither an environment value nor the default text of
@@ -39,18 +39,6 @@ pub enum ConfigInterpolation {
 }
 
 impl ConfigInterpolation {
-    pub fn from_flag(allowed: Option<EnvNamePattern>) -> Self {
-        allowed.map_or(Self::Disabled, Self::Allowed)
-    }
-
-    /// The environment variables that may be read, for VRL to apply the same rule.
-    pub const fn envp(&self) -> Option<&EnvNamePattern> {
-        match self {
-            Self::Disabled => None,
-            Self::Allowed(names) => Some(names),
-        }
-    }
-
     /// Interpolates environment variables into the string values of `table`, or, when disabled,
     /// refuses any reference to one. A reference to a variable that is not allowed is refused even
     /// if it has a default. `$$` stands for a literal `$` either way, in values and in

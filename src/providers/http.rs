@@ -135,6 +135,7 @@ async fn http_request_to_config_builder(
     config::load(
         config_str.chunk(),
         crate::config::format::Format::Toml,
+        Some(&config::ConfigOrigin::from_url(url)),
         load_options,
     )
 }
@@ -208,3 +209,201 @@ impl ProviderConfig for HttpConfig {
 }
 
 impl_generate_config_from_default!(HttpConfig);
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::VecDeque,
+        convert::Infallible,
+        io::Write,
+        net::SocketAddr,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    use hyper::{
+        service::{make_service_fn, service_fn},
+        Body, Response, Server,
+    };
+    use url::Url;
+
+    use super::HttpConfig;
+    use crate::{
+        config::{
+            load_from_paths_with_provider_and_secrets, Config, ConfigPath, LoadOptions,
+            LocalAccess, ProviderConfig,
+        },
+        signal::{SignalHandler, SignalTo},
+    };
+
+    const REFERENCING_HOME: &str = r#"
+        data_dir = "${HOME}"
+        sources.foo.type = "test_basic"
+        sinks.bar = { type = "test_basic", inputs = ["foo"] }
+    "#;
+
+    /// Serves each text once, in order, and then keeps serving the last one.
+    fn serve(texts: &[&'static str]) -> Url {
+        let texts = Arc::new(Mutex::new(texts.iter().copied().collect::<VecDeque<_>>()));
+        let server = Server::bind(&SocketAddr::from(([127, 0, 0, 1], 0))).serve(make_service_fn(
+            move |_| {
+                let texts = Arc::clone(&texts);
+                async move {
+                    Ok::<_, Infallible>(service_fn(move |_| {
+                        let mut texts = texts.lock().unwrap();
+                        let text = texts[0];
+                        if texts.len() > 1 {
+                            texts.pop_front();
+                        }
+                        async move { Ok::<_, Infallible>(Response::new(Body::from(text))) }
+                    }))
+                }
+            },
+        ));
+        let url = format!("http://{}/foo/bar", server.local_addr());
+        tokio::spawn(server);
+        url.parse().unwrap()
+    }
+
+    fn options(names: &str, interpolate_in: &[&str]) -> LoadOptions {
+        LoadOptions::from_flags(
+            Some(names.parse().unwrap()),
+            interpolate_in
+                .iter()
+                .map(|pattern| pattern.parse().unwrap())
+                .collect(),
+            false,
+        )
+    }
+
+    fn disabled(origin: &str) -> String {
+        format!("Env interpolation is disabled. name = \"HOME\", config = \"{origin}\"")
+    }
+
+    fn home() -> String {
+        std::env::var("HOME").expect("HOME must be set for this test")
+    }
+
+    fn provider(url: &Url) -> HttpConfig {
+        HttpConfig {
+            url: Some(url.clone()),
+            poll_interval_secs: 1,
+            ..HttpConfig::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn fetched_config_is_interpolated_when_a_pattern_matches_its_url() {
+        let url = serve(&[REFERENCING_HOME]);
+        let parent = url.join("*").unwrap();
+        for pattern in ["all", url.as_str(), parent.as_str()] {
+            let builder = provider(&url)
+                .build(&mut SignalHandler::new().0, options("HOME", &[pattern]))
+                .await
+                .unwrap();
+            assert_eq!(builder.global.data_dir, Some(home().into()), "{pattern}");
+        }
+    }
+
+    #[tokio::test]
+    async fn fetched_config_referencing_env_var_is_refused_when_no_pattern_matches_its_url() {
+        let url = serve(&[REFERENCING_HOME]);
+        let sibling = url.join("baz").unwrap();
+        let mut other_port = url.clone();
+        other_port.set_port(Some(1)).unwrap();
+        for patterns in [
+            &[][..],
+            &["file:///**"],
+            &[sibling.as_str(), other_port.as_str()],
+        ] {
+            let errors = provider(&url)
+                .build(&mut SignalHandler::new().0, options("HOME", patterns))
+                .await
+                .err();
+            assert_eq!(errors, Some(vec![disabled(url.as_str())]), "{patterns:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn fetched_config_referencing_env_var_that_is_not_allowed_is_refused() {
+        let url = serve(&[REFERENCING_HOME]);
+        let errors = provider(&url)
+            .build(&mut SignalHandler::new().0, options("FOO", &["all"]))
+            .await
+            .err();
+        assert_eq!(
+            errors,
+            Some(vec![format!(
+                "Env variable is not allowed. name = \"HOME\", config = \"{url}\""
+            )])
+        );
+    }
+
+    #[tokio::test]
+    async fn polled_config_is_interpolated_only_when_a_pattern_matches_its_url() {
+        for allowed in [true, false] {
+            // Config that is refused is not sent, so the one after it comes first.
+            let url = serve(&["", REFERENCING_HOME, r#"data_dir = "/foo""#]);
+            let pattern = if allowed { url.as_str() } else { "file:///**" };
+            let (mut handler, mut signals) = SignalHandler::new();
+            provider(&url)
+                .build(&mut handler, options("HOME", &[pattern]))
+                .await
+                .unwrap();
+            let first = tokio::time::timeout(Duration::from_secs(10), signals.recv())
+                .await
+                .expect("provider must poll")
+                .unwrap();
+            let expected = if allowed { home() } else { "/foo".to_string() };
+            match first {
+                SignalTo::ReloadFromConfigBuilder(builder) => {
+                    assert_eq!(builder.global.data_dir, Some(expected.into()));
+                }
+                other => panic!("unexpected signal {other:?}"),
+            }
+        }
+    }
+
+    async fn load_through_bootstrap(
+        bootstrap: &str,
+        interpolate_in: impl FnOnce(String) -> Vec<String>,
+    ) -> (String, Result<Config, Vec<String>>) {
+        let mut file = tempfile::Builder::new().suffix(".toml").tempfile().unwrap();
+        file.write_all(bootstrap.as_bytes()).unwrap();
+        let origin = crate::config::ConfigOrigin::from_file(file.path())
+            .unwrap()
+            .to_string();
+        let patterns = interpolate_in(origin.clone());
+        let patterns = patterns.iter().map(String::as_str).collect::<Vec<_>>();
+        let config = load_from_paths_with_provider_and_secrets(
+            &[ConfigPath::File(file.path().to_path_buf(), None)],
+            &mut SignalHandler::new().0,
+            true,
+            false,
+            LocalAccess::from_flag(false),
+            options("HOME", &patterns),
+        )
+        .await;
+        (origin, config)
+    }
+
+    #[tokio::test]
+    async fn bootstrap_file_and_the_url_it_names_are_checked_separately() {
+        let url = serve(&[REFERENCING_HOME]);
+        let provider = format!("[provider]\ntype = \"http\"\nurl = \"{url}\"\n");
+        let referencing = format!("{provider}request.headers.foo = \"${{HOME}}\"\n");
+
+        let (_, config) = load_through_bootstrap(&provider, |_| vec![url.to_string()]).await;
+        assert_eq!(config.unwrap().global.data_dir, Some(home().into()));
+
+        let (_, config) = load_through_bootstrap(&provider, |file| vec![file]).await;
+        assert_eq!(config.err(), Some(vec![disabled(url.as_str())]));
+
+        let (file, config) = load_through_bootstrap(&referencing, |_| vec![url.to_string()]).await;
+        assert_eq!(config.err(), Some(vec![disabled(&file)]));
+
+        let (_, config) =
+            load_through_bootstrap(&referencing, |file| vec![file, url.to_string()]).await;
+        assert_eq!(config.unwrap().global.data_dir, Some(home().into()));
+    }
+}

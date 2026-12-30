@@ -4,8 +4,8 @@ use clap::Parser;
 use serde_json::Value;
 
 use super::{
-    load_builder_from_paths, load_source_from_paths, process_paths, ConfigBuilder, EnvNamePattern,
-    LoadOptions,
+    load_builder_from_paths, load_source_from_paths, process_paths, ConfigBuilder,
+    ConfigOriginPattern, EnvNamePattern, LoadOptions,
 };
 use crate::cli::handle_config_errors;
 use crate::config;
@@ -59,11 +59,19 @@ pub struct Opts {
     )]
     pub config_dirs: Vec<PathBuf>,
 
-    /// Interpolate environment variables (`$VAR`, `${VAR}`) whose whole name matches this regex
-    /// into config, as `--enable-interpolation` does for a running Vector. Config that references
-    /// any other environment variable fails to load.
+    /// Environment variables that config may read, as `--enable-env` sets for a running Vector.
     #[arg(long, value_name = "REGEX", require_equals = true)]
-    pub enable_interpolation: Option<EnvNamePattern>,
+    pub enable_env: Option<EnvNamePattern>,
+
+    /// Config files that may use `$VAR` and `${VAR}`, as `--enable-interpolation` sets for a
+    /// running Vector. In any other config, a reference fails to load.
+    #[arg(
+        long,
+        value_name = "all|URL",
+        require_equals = true,
+        requires = "enable_env"
+    )]
+    pub enable_interpolation: Vec<ConfigOriginPattern>,
 
     /// Allow secrets in config, as `--enable-secrets` does for a running Vector. Without it,
     /// config that uses secrets fails to load.
@@ -183,7 +191,11 @@ pub fn cmd(opts: &Opts) -> exitcode::ExitCode {
     let (paths, builder) = match process_paths(&paths) {
         Some(paths) => match load_builder_from_paths(
             &paths,
-            LoadOptions::from_flags(opts.enable_interpolation.clone(), opts.enable_secrets),
+            LoadOptions::from_flags(
+                opts.enable_env.clone(),
+                opts.enable_interpolation.clone(),
+                opts.enable_secrets,
+            ),
         ) {
             Ok(builder) => (paths, builder),
             Err(errs) => return handle_config_errors(errs),
